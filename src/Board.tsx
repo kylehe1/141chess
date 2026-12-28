@@ -70,8 +70,14 @@ export function Captures({ b, color }: { b: Board; color: Color }) {
   return (
     <div className="captures">
       <small>Captured</small>
-      <span aria-label="Your captures">{pieces[color] || "—"}</span>
-      <span aria-label="Their captures">{pieces[opposite(color)] || "—"}</span>
+      <span aria-label="Your captures" title="Your captures">
+        <small>You </small>
+        {pieces[color] || "—"}
+      </span>
+      <span aria-label="Their captures" title="Their captures">
+        <small>Them </small>
+        {pieces[opposite(color)] || "—"}
+      </span>
     </div>
   );
 }
@@ -91,6 +97,34 @@ export function layout(n: number, w: number, h: number, compact = false) {
     }
   }
   return { size, cols, gap };
+}
+type Intent = {
+  from: string;
+  to: string;
+  promotion?: Cmd["promotion"];
+  version: number;
+};
+
+// Offer a separate claim only when the current position or a specific legal
+// continuation qualifies. The server replays the game before honoring it.
+function drawRights(b: Board) {
+  if (b.moves.length < 7) return [];
+  const game = replay(b);
+  if (game.isThreefoldRepetition() || game.isDrawByFiftyMoves()) return ["now"];
+  const key = (fen: string) => fen.split(" ").slice(0, 4).join(" ");
+  const counts = new Map<string, number>();
+  for (const m of game.history({ verbose: true })) {
+    const k = key(m.before);
+    counts.set(k, (counts.get(k) ?? 0) + 1);
+  }
+  return game
+    .moves({ verbose: true })
+    .filter(
+      (m) =>
+        Number(m.after.split(" ")[4]) >= 100 ||
+        (counts.get(key(m.after)) ?? 0) >= 2,
+    )
+    .map((m) => m.san);
 }
 type Props = {
   b: Board;
@@ -122,7 +156,12 @@ export const Game = memo(
     const enabled = mine && c === b.turn;
     const [from, select] = useState(""),
       [menu, setMenu] = useState(""),
-      [claim, setClaim] = useState(false);
+      [claim, setClaim] = useState(false),
+      [marks, mark] = useState<string[]>([]),
+      [queued, queue] = useState<Intent>();
+    const rightStart = useRef("");
+    const version = b.moves.length;
+    const rights = useMemo(() => (enabled ? drawRights(b) : []), [b, enabled]);
     const promoKey =
       "promotion:" + self + ":" + name + ":" + b.since + ":" + b.id;
     const [promo, promote] = useState<string[]>(() =>
@@ -133,8 +172,44 @@ export const Game = memo(
       else sessionStorage.removeItem(promoKey);
     }, [promo, promoKey]);
     const [cursor, focus] = useState(-1);
-    const g = new Chess(b.fen);
-    const moves = enabled ? g.moves({ verbose: true }) : [];
+    const g = useMemo(() => new Chess(b.fen), [b.fen]);
+    const moves = useMemo(() => {
+      if (!mine) return [];
+      if (enabled) return g.moves({ verbose: true });
+      // Hints are provisional on a dimmed board. Ignore en passant from
+      // the preceding turn. Never use this preview to authorize a move.
+      const fields = b.fen.split(" ");
+      fields[1] = c;
+      fields[3] = "-";
+      return new Chess(fields.join(" ")).moves({ verbose: true });
+    }, [b.fen, g, mine, c, enabled]);
+    useEffect(() => {
+      mark([]);
+      select("");
+      setClaim(false);
+    }, [version]);
+    useEffect(() => {
+      if (!queued) return;
+      if (!mine || version > queued.version + 1) {
+        queue(undefined);
+        return;
+      }
+      if (!enabled) return;
+      queue(undefined);
+      if (
+        version === queued.version + 1 &&
+        moves.some(
+          (m) =>
+            m.from === queued.from &&
+            m.to === queued.to &&
+            m.promotion === queued.promotion,
+        )
+      )
+        send("move", { ...queued, board: b.id, version });
+    }, [queued, version, moves, mine, enabled, b.id, send]);
+    useEffect(() => {
+      if (b.offer === opposite(c)) setMenu("");
+    }, [b.offer, c]);
     const action = (type: Cmd["type"], params: Partial<Cmd> = {}) => {
       send(type, { board: b.id, version: b.moves.length, ...params });
       setMenu("");
@@ -147,24 +222,59 @@ export const Game = memo(
       to: string,
       promotion?: Cmd["promotion"],
     ) => {
+      if (
+        !mine ||
+        !source ||
+        source === to ||
+        g.get(source as Square)?.color !== c
+      )
+        return false;
+      if (!enabled) {
+        if (
+          g.get(source as Square)?.type === "p" &&
+          to[1] === (c === "w" ? "8" : "1") &&
+          !promotion
+        ) {
+          promote([source, to]);
+          return false;
+        }
+        queue({ from: source, to, promotion, version });
+        select("");
+        promote([]);
+        // Keep the piece on its real square until the server confirms.
+        return false;
+      }
       const m = moves.find((x) => x.from === source && x.to === to);
-      if (!m) return false;
+      if (!m || (claim && !rights.includes(m.san))) return false;
       if (m.promotion && !promotion) promote([source, to]);
       else action(claim ? "claim" : "move", { from: source, to, promotion });
       return true;
     };
     const click = (square: string) => {
-      if (enabled && !attempt(from, square))
-        select(
-          square !== from && moves.some((m) => m.from === square) ? square : "",
-        );
+      if (!mine) return;
+      mark([]);
+      queue(undefined);
+      if (g.get(square as Square)?.color === c) {
+        select(from === square ? "" : square);
+      } else if (!attempt(from, square)) select("");
+    };
+    const cancel = () => {
+      select("");
+      queue(undefined);
+      mark([]);
+      setClaim(false);
     };
     const styles: Record<string, CSSProperties> = {};
     for (const s of b.last || [])
       styles[s] = { boxShadow: "inset 0 0 0 100px #24cced72" };
+    if (queued)
+      for (const sq of [queued.from, queued.to])
+        styles[sq] = { background: "#fc9351" };
     if (from) {
       styles[from] = { background: "#5bc1d8" };
-      for (const m of moves.filter((m) => m.from === from))
+      for (const m of moves.filter(
+        (m) => m.from === from && (!claim || rights.includes(m.san)),
+      ))
         styles[m.to] = {
           backgroundImage: m.captured
             ? "radial-gradient(transparent 55%,#25343d66 56%)"
@@ -175,6 +285,7 @@ export const Game = memo(
       styles[g.findPiece({ type: "k", color: g.turn() })[0]] = {
         background: "#ef6161",
       };
+    for (const square of marks) styles[square] = { background: "#e45454" };
     function squareAt(i: number) {
       const n = c === "w" ? i : 63 - i;
       return ("abcdefgh"[n % 8] + (8 - Math.floor(n / 8))) as Square;
@@ -195,7 +306,9 @@ export const Game = memo(
           : "Waiting";
     const result =
       b.end?.winner === "draw"
-        ? "Draw"
+        ? ["Timeout", "Stalemate"].includes(b.end.reason)
+          ? "Draw"
+          : b.end.reason
         : (b.end?.winner === solo ? self : name) + " wins";
     return (
       <article
@@ -203,6 +316,7 @@ export const Game = memo(
         data-board={b.id}
         data-plies={b.moves.length}
         data-active={enabled}
+        data-premove={queued ? queued.from + queued.to : undefined}
       >
         <header>
           <Clock b={b} c={opposite(solo)} solo={false} />
@@ -215,13 +329,44 @@ export const Game = memo(
             {name}
             {mine ? " ⋮" : ""}
           </button>
+          {mine &&
+            (claim ? (
+              <button
+                className="notice"
+                title={rights.join(", ")}
+                onClick={() => setClaim(false)}
+              >
+                Cancel claim
+              </button>
+            ) : queued ? (
+              <button
+                className="notice"
+                onClick={cancel}
+                title="Cancel premove"
+                aria-label="Cancel premove"
+              >
+                {queued.from}–{queued.to} ×
+              </button>
+            ) : b.offer === c ? (
+              <small className="notice">Offered</small>
+            ) : rights.length ? (
+              <button
+                className="notice"
+                onClick={() =>
+                  rights[0] === "now" ? action("claim") : setClaim(true)
+                }
+                title={rights.join(", ")}
+              >
+                {rights[0] === "now" ? "Claim draw" : "Claim with move"}
+              </button>
+            ) : null)}
           <Clock b={b} c={solo} solo />
         </header>
         <div className="surface">
           <div
             className="position"
             role="group"
-            tabIndex={enabled ? 0 : -1}
+            tabIndex={mine ? 0 : -1}
             aria-label={
               name +
               ", " +
@@ -244,7 +389,7 @@ export const Game = memo(
               if (e.key in d)
                 focus(Math.max(0, Math.min(63, cursor + d[e.key])));
               else if (["Enter", " "].includes(e.key)) click(sq);
-              else if (e.key === "Escape") select("");
+              else if (e.key === "Escape") cancel();
               else return;
               e.preventDefault();
             }}
@@ -272,12 +417,35 @@ export const Game = memo(
                 position: b.fen,
                 boardOrientation: c === "w" ? "white" : "black",
                 showAnimations: false,
-                allowDrawingArrows: false,
+                allowDrawingArrows: mine,
+                onSquareMouseDown: ({ square }, event) => {
+                  if (event.button === 2) {
+                    rightStart.current = square;
+                    queue(undefined);
+                    select("");
+                  }
+                  if (event.button === 0) mark([]);
+                },
+                onSquareMouseUp: ({ square }, event) => {
+                  if (event.button !== 2) return;
+                  if (mine && rightStart.current === square)
+                    mark((old) =>
+                      old.includes(square)
+                        ? old.filter((s) => s !== square)
+                        : [...old, square],
+                    );
+                  rightStart.current = "";
+                },
+                onPieceDrag: ({ square }) => {
+                  select(square ?? "");
+                  mark([]);
+                  queue(undefined);
+                },
                 showNotation: notation,
                 lightSquareStyle: { backgroundColor: "#dee7ef" },
                 darkSquareStyle: { backgroundColor: "#7899b0" },
                 squareStyles: styles,
-                allowDragging: enabled,
+                allowDragging: mine,
                 canDragPiece: ({ piece }) => piece.pieceType[0] === c,
                 onSquareClick: ({ square }) => click(square),
                 onPieceDrop: ({ sourceSquare, targetSquare }) =>
@@ -327,26 +495,12 @@ export const Game = memo(
                     </button>
                   ) : (
                     <>
-                      {!b.offer && (
-                        <button onClick={() => action("offer")}>
-                          Offer draw
-                        </button>
-                      )}
-                      {enabled && (
-                        <>
-                          <button onClick={() => action("claim")}>
-                            Claim draw
-                          </button>
-                          <button
-                            onClick={() => {
-                              setClaim(true);
-                              setMenu("");
-                            }}
-                          >
-                            Claim with move
-                          </button>
-                        </>
-                      )}
+                      <button
+                        disabled={!!b.offer}
+                        onClick={() => action("offer")}
+                      >
+                        Offer draw
+                      </button>
                       <button
                         className="danger"
                         onClick={() => setMenu("resign")}
@@ -358,17 +512,11 @@ export const Game = memo(
                   <button onClick={() => setMenu("")}>Cancel</button>
                 </div>
               ) : b.offer === opposite(c) ? (
-                <div className="popover">
-                  Draw offered
+                <div role="status" className="popover draw-offer">
+                  <strong>Draw offered</strong>
                   <button onClick={() => action("accept")}>Accept</button>
                   <button onClick={() => action("decline")}>Decline</button>
                 </div>
-              ) : claim ? (
-                <button className="notice" onClick={() => setClaim(false)}>
-                  Select claim move · Cancel
-                </button>
-              ) : b.offer ? (
-                <small className="notice">Draw offered</small>
               ) : null}
             </>
           )}

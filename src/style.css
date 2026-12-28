@@ -319,8 +319,7 @@ header button {
   font-size: 5cqw;
   color: #eee;
 }
-.popover,
-.notice {
+.popover {
   position: absolute;
   z-index: 4;
   left: 50%;
@@ -337,15 +336,6 @@ header button {
   max-height: 98%;
   overflow: auto;
   font-size: clamp(11px, 5cqw, 15px);
-}
-.notice {
-  top: 8%;
-  padding: 2px;
-  white-space: nowrap;
-  width: auto;
-}
-small.notice {
-  pointer-events: none;
 }
 .ready {
   position: fixed;
@@ -612,5 +602,52 @@ nav .again {
 @media (max-width: 460px) {
   nav .again {
     padding: 5px 10px;
+  }
+}
+article[data-active="false"] .shade:not(.waiting, .finished) {
+  pointer-events: none;
+}
+article[data-premove] .shade:not(.finished) {
+  background: #0005;
+}
+.draw-offer {
+  grid-template-columns: 1fr 1fr;
+  font-weight: 600;
+}
+.draw-offer strong {
+  grid-column: 1 / -1;
+  padding: 6px;
+}
+.draw-offer button:first-of-type {
+  background: var(--green);
+  color: #16220e;
+}
+header .notice {
+  flex: none;
+  max-width: 27cqw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: clamp(9px, 3.8cqw, 15px);
+  padding: 3px 4px;
+  border-radius: 4px;
+  color: #ffd495;
+  background: #493521;
+}
+.captures span small {
+  letter-spacing: 0;
+  color: #a9acb4;
+}
+.history .captures {
+  font-size: 19px;
+}
+@container (width < 280px) {
+  article .captures span small {
+    display: none;
+  }
+}
+@media (max-width: 380px) {
+  .history .captures span small {
+    display: none;
   }
 }
