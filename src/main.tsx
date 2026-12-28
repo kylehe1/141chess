@@ -303,7 +303,9 @@ function Landing() {
       <div className="home">
         <h1>
           <ChessKnight size={40} strokeWidth={2.4} />
-          Chess <em>1vX</em>
+          <span>
+            141<em>chess</em>
+          </span>
         </h1>
         <p>Play up to eight friends at once.</p>
         <section className="panel">

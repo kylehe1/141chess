@@ -360,11 +360,22 @@ test("captures, annotations, drag hints, premoves and draw controls", async ({
     expect(await dot("e4")).toEqual("none");
     await a.mouse.move(...(await at(a, "g1")));
     await a.mouse.up();
+    const browserMenu = a.evaluate(
+      () =>
+        new Promise((done) =>
+          window.addEventListener(
+            "contextmenu",
+            (e) => done(!e.defaultPrevented),
+            { once: true },
+          ),
+        ),
+    );
     await square(a, "d4").click({ button: "right" });
     await expect(square(a, "d4").locator(":scope > div")).toHaveCSS(
       "background-color",
       "rgb(228, 84, 84)",
     );
+    expect(await browserMenu).toBe(false);
     await drag(a, "f3", "e5", "right");
     await a.mouse.up({ button: "right" });
     const arrows = a.locator('path[stroke="#ffaa00"]');

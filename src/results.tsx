@@ -26,7 +26,7 @@ export function pgn(r: View, b: Board) {
   const s = r.settings;
   g.header(
     "Event",
-    "Chess 1vX",
+    "141chess",
     "Site",
     r.code,
     "Date",

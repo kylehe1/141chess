@@ -1,6 +1,6 @@
-# Chess 1vX
+# 141chess
 
-[Play Chess 1vX](https://chess141.vercel.app) · [CI](https://github.com/kylehe1/chess141/actions)
+[Play 141chess](https://chess141.vercel.app) · [CI](https://github.com/kylehe1/chess141/actions)
 
 One solo player plays up to eight friends at once. Each game has a separate pair of clocks.
 
