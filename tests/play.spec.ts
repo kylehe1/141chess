@@ -24,15 +24,15 @@ const shot = async (p: Page, name: string) => {
   mkdirSync("shots", { recursive: true });
   await p.screenshot({ path: "shots/" + name + ".png" });
 };
-async function move(p: Page, n: number, uci: string) {
+async function move(p: Page, n: number, uci: string, touch = false) {
   const el = board(p, n);
   await expect(el).toHaveAttribute("data-active", "true");
   const plies = Number(await el.getAttribute("data-plies"));
-  for (const s of [uci.slice(0, 2), uci.slice(2, 4)])
-    await el
-      .locator('[data-square="' + s + '"]')
-      .first()
-      .click();
+  for (const s of [uci.slice(0, 2), uci.slice(2, 4)]) {
+    const square = el.locator('[data-square="' + s + '"]').first();
+    if (touch) await square.tap();
+    else await square.click();
+  }
   await expect(el).toHaveAttribute("data-plies", String(plies + 1));
 }
 async function open(browser: Browser, url: string, i: number, mobile = false) {
@@ -93,7 +93,8 @@ for (const n of [1, 5, 8])
         await click(p, "Join Room");
         await expect(p.locator(".ready")).toBeVisible();
       }
-      await expect(a.locator(".player")).toHaveCount(n + 1);
+      for (const p of all)
+        await expect(p.locator(".player")).toHaveCount(n + 1);
       const b = all[1];
       const positions = () =>
         a
@@ -122,6 +123,9 @@ for (const n of [1, 5, 8])
       } else await Promise.all(all.map((p) => click(p, "Ready")));
       for (const p of all) await expect(p.locator(".ready")).toHaveCount(0);
       expect(await positions()).toEqual(before);
+      await expect
+        .poll(() => all.every((p) => latest(p).phase === "playing"))
+        .toBe(true);
       const round = latest(a);
       expect(
         round.boards.every(
@@ -138,8 +142,11 @@ for (const n of [1, 5, 8])
       await move(a, 1, n === 5 ? "f2f3" : "e2e4");
       await expect(board(a, 1)).toHaveAttribute("data-active", "false");
       await expect(a.locator("[data-active=true]")).toHaveCount(n - 1);
-      if (n === 1) await shot(b, "mobile");
-      await move(b, 1, "e7e5");
+      if (n === 1) {
+        await expect(board(b, 1)).toHaveAttribute("data-active", "true");
+        await shot(b, "mobile");
+      }
+      await move(b, 1, "e7e5", n === 1);
       await expect(board(a, 1)).toHaveAttribute("data-active", "true");
       await b.reload();
       await expect(board(b, 1)).toHaveAttribute("data-plies", "2");
@@ -260,6 +267,8 @@ test("host swap, drag, renewal and promotion recovery at maximum time", async ({
     await b.mouse.move(drop!.x + 20, drop!.y + 20, { steps: 12 });
     await b.mouse.up();
     await expect(board(a, 1)).toHaveAttribute("data-plies", "1");
+    await expect(board(b, 1)).toHaveAttribute("data-plies", "1");
+    await expect.poll(() => latest(b).boards).toEqual(latest(a).boards);
     const old = latest(b);
     await b.evaluate(() => window.dispatchEvent(new Event("test-renew")));
     await expect.poll(() => latest(b).rev).toBeGreaterThan(old.rev);

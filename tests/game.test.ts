@@ -135,3 +135,38 @@ test("rematch ignores old deadline, rejects stale round, hides other games", () 
   assert.equal(r.phase, "playing");
   assert.ok(r.boards.every((b) => !b.end && b.w === 300000));
 });
+test("administrative transfer cannot take over the solo pieces", () => {
+  const r = match();
+  r.players[0].connection = "";
+  r.players[1].seen = r.players[2].seen = 60000;
+  settle(r, 60001);
+  assert.equal(r.host, 1);
+  assert.throws(() =>
+    act(
+      r,
+      1,
+      {
+        round: r.round,
+        type: "move",
+        board: "1",
+        version: 0,
+        from: "e2",
+        to: "e4",
+      } as Cmd,
+      60002,
+    ),
+  );
+  assert.equal(r.boards[0].moves.length, 0);
+});
+test("draw offers are per board and expire on decline or recipient move", () => {
+  const r = match();
+  const cmd = { round: r.round, board: "1", version: 0 } as Cmd;
+  act(r, 1, { ...cmd, type: "offer" }, 100);
+  assert.equal(r.boards[0].offer, "b");
+  assert.ok(!r.boards[1].offer);
+  act(r, 0, { ...cmd, type: "decline" }, 120);
+  assert.ok(!r.boards[0].offer);
+  act(r, 1, { ...cmd, type: "offer" }, 150);
+  act(r, 0, { ...cmd, type: "move", from: "e2", to: "e4" }, 200);
+  assert.ok(!r.boards[0].offer);
+});
