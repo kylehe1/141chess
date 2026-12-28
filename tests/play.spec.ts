@@ -13,6 +13,7 @@ const names = [
   "Maple",
   "Kestrel",
   "Crow",
+  "Birch",
 ];
 const snapshots = new Map<Page, View>();
 const button = (p: Page, name: string) =>
@@ -72,10 +73,9 @@ async function open(browser: Browser, url: string, i: number, mobile = false) {
   await p.getByPlaceholder("Your name").fill(names[i]);
   return p;
 }
-for (const n of [1, 5, 8])
+for (const n of [1, 4, 5, 9])
   test("1v" + n, async ({ browser }) => {
     const a = await open(browser, base, 0);
-    await click(a, String(n));
     if (n === 1) await shot(a, "home");
     if (n === 5) {
       await a.locator("select").first().selectOption("0");
@@ -103,6 +103,14 @@ for (const n of [1, 5, 8])
             els.map((e) => e.getBoundingClientRect().toJSON()),
           );
       const before = await positions();
+      if (n > 1) {
+        const rows = new Map<number, number>();
+        for (const x of before) rows.set(x.y, (rows.get(x.y) ?? 0) + 1);
+        expect([...rows.values()]).toEqual(
+          { 4: [3, 1], 5: [3, 2], 9: [3, 3, 3] }[n],
+        );
+        await shot(a, "lobby-" + n);
+      }
       if (n === 5) {
         for (const p of all.slice(0, -1)) await click(p, "Ready");
         for (const p of all) {
@@ -157,16 +165,26 @@ for (const n of [1, 5, 8])
         expect(
           latest(a).boards.every((b) => b.moves.length === 2),
         ).toBeTruthy();
-        if (n === 8) {
+        if (n === 9) {
           for (const [width, height] of [
             [1920, 1080],
             [1366, 768],
             [1024, 768],
+            [1908, 890],
             [390, 844],
           ]) {
             await a.setViewportSize({ width, height });
             await a.waitForTimeout(220);
             const boxes = await positions();
+            expect(new Set(boxes.map((x) => x.y)).size).toBe(3);
+            expect(
+              await a.evaluate(() => {
+                const el = document.scrollingElement!;
+                return (
+                  el.scrollHeight <= innerHeight && el.scrollWidth <= innerWidth
+                );
+              }),
+            ).toBe(true);
             expect(
               boxes.every(
                 (x) =>
@@ -175,7 +193,7 @@ for (const n of [1, 5, 8])
                   x.width === boxes[0].width,
               ),
             ).toBe(true);
-            await shot(a, "eight-" + width);
+            await shot(a, "nine-" + width);
           }
           await click(a, "3");
           await move(a, 3, "c2c4");
@@ -468,7 +486,6 @@ test("independent premoves and captures survive switching focused boards", async
   browser,
 }) => {
   const a = await open(browser, base, 0, true);
-  await click(a, "2");
   await click(a, "Create Room");
   await button(a, "Ready").waitFor();
   const b = await open(browser, a.url(), 1);
@@ -518,7 +535,6 @@ test("chained premoves cost no time and closed tabs end only their games", async
   browser,
 }) => {
   const a = await open(browser, base, 0);
-  await click(a, "2");
   await click(a, "Create Room");
   await button(a, "Ready").waitFor();
   const b = await open(browser, a.url(), 1);

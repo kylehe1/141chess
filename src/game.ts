@@ -1,7 +1,8 @@
 import { Chess, DEFAULT_POSITION, type Color, type Square } from "chess.js";
 import { z } from "zod";
+// Nine opponents fill the three-by-three grid.
+export const SEATS = 9;
 export const settings = z.object({
-  capacity: z.int().min(1).max(8),
   solo: z.int().min(10).max(7200),
   other: z.int().min(10).max(7200),
   inc: z.int().min(0).max(120),
@@ -9,7 +10,6 @@ export const settings = z.object({
 });
 export type Settings = z.infer<typeof settings>;
 export const defaults: Settings = {
-  capacity: 5,
   solo: 300,
   other: 300,
   inc: 0,
@@ -354,10 +354,6 @@ export function act(r: Room, i: number, a: Cmd, t: number) {
     }
     requireThat(i === r.host, "Host only");
     if (a.type === "edit" && a.settings) {
-      requireThat(
-        a.settings.capacity >= r.players.length - 1,
-        "Remove extra seats first",
-      );
       configure(r, a.settings);
       return;
     }

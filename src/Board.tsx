@@ -103,7 +103,10 @@ export function layout(n: number, w: number, h: number, compact = false) {
   let size = 0,
     cols = 1;
   const gap = w < 700 ? 6 : Math.min(16, Math.round(w * 0.011));
-  for (let i = 1; i <= n; i++) {
+  // Never more than three in a row. Wide screens always fill rows of three,
+  // tall ones (phones) use whichever count gives the largest boards.
+  const most = Math.min(3, n);
+  for (let i = w > h ? most : 1; i <= most; i++) {
     const rows = Math.ceil(n / i),
       height = (h - gap * (rows - 1)) / rows - (compact ? 22 : 0);
     const s = Math.floor(

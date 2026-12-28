@@ -9,6 +9,7 @@ import {
   due,
   reset,
   settle,
+  SEATS,
   view,
   type Room,
   type Cmd,
@@ -227,7 +228,7 @@ wss.on("connection", (ws, req) => {
           p.seen = t;
         } else if (a.type === "resume") exit = "Enter your name to join";
         else if (r.phase !== "lobby") error = "Match in progress";
-        else if (r.players.length > r.settings.capacity) error = "Room full";
+        else if (r.players.length > SEATS) error = "Room full";
         else if (!player.name) error = "Name required";
         else {
           r.players.push(player);

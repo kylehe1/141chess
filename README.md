@@ -2,11 +2,11 @@
 
 [Play 141chess](https://141chess.vercel.app) · [CI](https://github.com/kylehe1/141chess/actions)
 
-One solo player plays up to eight friends at once. Each game has a separate pair of clocks.
+One solo player plays up to nine friends at once. Each game has a separate pair of clocks.
 
 ## Play
 
-1. Enter a display name. Choose the maximum number of opponents, time, increment, and solo color. Custom times are in seconds, from 10 to 7,200. Increments range from 0 to 120 seconds. The separate opponent time is optional.
+1. Enter a display name. Choose the time, increment, and solo color. A room holds up to nine opponents, shown at most three boards to a row. Custom times are in seconds, from 10 to 7,200. Increments range from 0 to 120 seconds. The separate opponent time is optional.
 2. Create Room and Copy Invite Link. Friends can also choose Join room and enter the six-character code. Send the link privately. Anyone with it can take an open seat before play.
 3. Wait until everyone you want is seated. Empty seats do not block play. The final Ready starts the match immediately. Changing the roster or settings clears everyone's readiness. The settings icon opens host controls, including Make solo and Remove.
 4. Drag a piece or select two squares. To use a keyboard, tab to your board, use arrows and Enter or Space, and Escape to clear selection. Gold marks the running clock. The opponent clock is on the left and the solo clock on the right. Each board shows captures. On phones use a numbered button to focus, then All for the grid.
@@ -43,7 +43,7 @@ npm run build
 
 Use a test Redis database. Socket tests spawn a disposable Node server on port 4287 and kill only that process. Browser tests start the development server when needed. Stop any local build preview first. Use BASE=https://your-deployment.example npx playwright test play.spec to exercise a deployed app. The optional BYPASS variable is for a trusted protected preview only. Traces may contain session data. Keep them private.
 
-Tests cover independent fake-time clocks, special moves, claims, flags, stale commands, last-seat contention, duplicate submissions, reconnection after process death, fully offline expiry, nine isolated browser contexts, promotion across reload, review and PGN re-import. The local seven-board visual fixture is excluded from the Vite build. Screenshots go to shots and failure traces to test-results.
+Tests cover independent fake-time clocks, special moves, claims, flags, stale commands, last-seat contention, duplicate submissions, reconnection after process death, fully offline expiry, ten isolated browser contexts, promotion across reload, review and PGN re-import. The local seven-board visual fixture is excluded from the Vite build. Screenshots go to shots and failure traces to test-results.
 
 ## Server and persistence
 

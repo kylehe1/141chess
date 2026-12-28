@@ -83,18 +83,30 @@ test(
         c = await client();
       a.send("create", {
         name: "Host",
-        settings: { ...defaults, capacity: 1, solo: 10, other: 10, inc: 2 },
+        settings: { ...defaults, solo: 10, other: 10, inc: 2 },
       });
       await until(() => a.state);
       const room = a.state.code;
-      b.send("join", { room, name: "B" });
-      c.send("join", { room, name: "C" });
-      await until(() => b.error || c.error);
-      const [p, extra] = b.error ? [c, b] : [b, c];
-      assert.equal(extra.error, "Room full");
+      const host = await client();
+      host.send("create", { name: "Full", settings: defaults });
+      await until(() => host.state);
+      const crowd = await Promise.all(
+        Array.from({ length: 10 }, () => client()),
+      );
+      for (const x of crowd)
+        x.send("join", { room: host.state.code, name: "X" });
+      await until(() => crowd.every((x) => x.state || x.error));
+      assert.deepEqual(
+        crowd.filter((x) => x.error).map((x) => x.error),
+        ["Room full"],
+      );
+      await until(() => host.state.players.length === 10);
+      const p = b,
+        extra = c;
+      p.send("join", { room, name: "B" });
       await until(() => p.state && a.state.players.length === 2);
       const stale = p.state.lobby;
-      a.send("edit", { settings: { ...a.state.settings, capacity: 2 } });
+      a.send("edit", { settings: a.state.settings });
       await until(() => p.state.lobby !== stale);
       p.send("ready", { value: true, lobby: stale });
       await until(() => p.error.includes("Lobby changed"));

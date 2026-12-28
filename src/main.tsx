@@ -14,6 +14,7 @@ import {
   board,
   defaults,
   opposite,
+  SEATS,
   type Settings,
   type View,
   type Cmd,
@@ -175,18 +176,6 @@ function Controls({ s, set }: { s: Settings; set: (s: Settings) => void }) {
     set({ ...s, solo: v, other: different ? s.other : v });
   return (
     <>
-      <label>Opponents</label>
-      <div className="choices">
-        {Array.from({ length: 8 }, (_, i) => (
-          <button
-            key={i}
-            aria-pressed={s.capacity === i + 1}
-            onClick={() => set({ ...s, capacity: i + 1 })}
-          >
-            {i + 1}
-          </button>
-        ))}
-      </div>
       <div className="fields">
         <label>
           Time per player
@@ -307,7 +296,7 @@ function Landing() {
             141<em>chess</em>
           </span>
         </h1>
-        <p>Play up to eight friends at once.</p>
+        <p>Play up to nine friends at once.</p>
         <section className="panel">
           <div className="tabs">
             <button aria-pressed={!join} onClick={() => toggle(false)}>
@@ -545,7 +534,7 @@ function Room({ r }: { r: View }) {
               </span>
             </button>
             <small>
-              {r.players.length - 1}/{r.settings.capacity} seats ·{" "}
+              {r.players.length - 1}/{SEATS} seats ·{" "}
               {r.color === "w" ? "White" : "Black"}{" "}
               <span className="wide">
                 solo · {r.settings.solo}s / {r.settings.other}s +
