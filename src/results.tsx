@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Chessboard } from "react-chessboard";
-import { format, type Send } from "./Board";
+import { format } from "./Board";
 import { replay, type View, type Board } from "./game";
 export function score(r: View) {
   const wins = r.boards.filter((b) => b.end?.winner === r.color).length,
@@ -50,7 +50,7 @@ export function pgn(r: View, b: Board) {
   );
   return g.pgn();
 }
-export function Results({ r, send }: { r: View; send: Send }) {
+export function Results({ r, close }: { r: View; close: () => void }) {
   const [review, set] = useState(-1),
     [ply, go] = useState(0);
   const s = score(r),
@@ -68,7 +68,7 @@ export function Results({ r, send }: { r: View; send: Send }) {
     setTimeout(() => URL.revokeObjectURL(url), 5000);
   };
   return (
-    <main className="center">
+    <div className="backdrop">
       <section className="panel results">
         {b ? (
           <>
@@ -142,10 +142,7 @@ export function Results({ r, send }: { r: View; send: Send }) {
               </button>
             ))}
             <div className="row">
-              <button className="green" onClick={() => send("reset")}>
-                Rematch
-              </button>
-              <button onClick={() => send("reset")}>Return to lobby</button>
+              <button onClick={close}>Close</button>
               <button
                 onClick={() => {
                   set(0);
@@ -155,11 +152,10 @@ export function Results({ r, send }: { r: View; send: Send }) {
                 Review games
               </button>
               <button onClick={download}>Download PGN</button>
-              <button onClick={() => send("leave")}>Leave room</button>
             </div>
           </>
         )}
       </section>
-    </main>
+    </div>
   );
 }

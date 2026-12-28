@@ -85,6 +85,7 @@ export type Room = {
   rev: number;
   lobby: number;
   round: string;
+  rematchOf?: string;
   phase: "lobby" | "playing" | "results";
   players: Player[];
   host: number;
@@ -114,6 +115,7 @@ export function board(seat: number, s: Settings, c: Color, start = 0): Board {
   };
 }
 export function reset(r: Room) {
+  delete r.rematchOf;
   r.lobby++;
   r.players.forEach((p) => (p.ready = false));
 }
@@ -221,6 +223,17 @@ export function repetitions(g: Chess) {
   return 1 + h.filter((m) => key(m.before) === key(g.fen())).length;
 }
 export function act(r: Room, i: number, a: Cmd, t: number) {
+  // Two players can press Ready on the finished boards at the same time.
+  // Honor the second intent only in the unchanged, immediately following lobby.
+  if (
+    a.type === "reset" &&
+    a.value &&
+    r.phase === "lobby" &&
+    r.rematchOf === a.round &&
+    r.lobby === a.lobby + 1
+  ) {
+    a = { ...a, type: "ready", round: r.round, lobby: r.lobby };
+  }
   requireThat(r.round === a.round, "Round changed");
   const p = r.players[i];
   requireThat(p?.connection, "Reconnect first");
@@ -230,6 +243,10 @@ export function act(r: Room, i: number, a: Cmd, t: number) {
     r.start = 0;
     r.round = crypto.randomUUID();
     configure(r, r.settings);
+    if (a.value) {
+      r.rematchOf = a.round;
+      p.ready = true;
+    }
     return;
   }
   if (r.phase !== "playing") {

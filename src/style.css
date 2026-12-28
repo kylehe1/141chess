@@ -566,3 +566,51 @@ h2 {
 .ready .green {
   transition: none;
 }
+.captures {
+  height: 22px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  font-size: 17px;
+  line-height: 1;
+  min-width: 0;
+}
+.captures small {
+  font:
+    500 12px/1.1 -apple-system,
+    sans-serif;
+}
+.captures span {
+  letter-spacing: -0.08em;
+}
+.captures span + span {
+  border-left: 1px solid #555;
+  padding-left: 6px;
+}
+.history .row:has(.captures) {
+  flex-wrap: nowrap;
+}
+.history .row .captures span {
+  max-width: none;
+  overflow: visible;
+}
+.history button {
+  flex: none;
+}
+article .captures {
+  font-size: clamp(12px, 5cqw, 17px);
+}
+article .captures small {
+  font-size: clamp(9px, 4cqw, 12px);
+}
+nav .again {
+  padding: 6px 22px;
+}
+@media (max-width: 460px) {
+  nav .again {
+    padding: 5px 10px;
+  }
+}

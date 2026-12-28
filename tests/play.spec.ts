@@ -202,7 +202,9 @@ for (const n of [1, 5, 8])
           await click(p, "Confirm resignation");
         }
       }
-      await expect(a.locator(".results")).toBeVisible({ timeout: 45000 });
+      await expect(a.locator("nav .again")).toBeVisible({ timeout: 45000 });
+      await expect(a.locator(".results")).toHaveCount(0);
+      await expect(a.locator(".finished")).toHaveCount(n);
       expect(latest(a).tally).toEqual(
         n === 5
           ? { wins: 2, losses: 2, draws: 1, active: 0 }
@@ -212,6 +214,8 @@ for (const n of [1, 5, 8])
         expect(latest(a).boards[2].end?.reason).toBe("Timeout");
         await shot(a, "results");
       }
+      await click(a, "Settings");
+      await click(a, "Match details & PGN");
       const download = a.waitForEvent("download");
       await click(a, "Download PGN");
       const file = readFileSync(await (await download).path(), "utf8");
@@ -226,10 +230,15 @@ for (const n of [1, 5, 8])
       await click(a, "Next");
       await click(a, "Previous");
       await click(a, "Results");
-      await click(a, "Rematch");
-      for (const p of all) await expect(p.locator(".no")).toHaveCount(n + 1);
+      await click(a, "Close");
+      await click(a, "Ready");
+      for (const p of all) {
+        await expect(p.locator(".no")).toHaveCount(n);
+        await expect(p.locator(".yes")).toHaveCount(1);
+      }
+      await expect(button(a, "Not Ready")).toBeVisible();
       expect(latest(a).round).not.toBe(round.round);
-      await Promise.all(all.map((p) => click(p, "Ready")));
+      await Promise.all(all.slice(1).map((p) => click(p, "Ready")));
       await expect(a.locator("[data-active=true]")).toHaveCount(n);
     } finally {
       for (const p of all) await p.context().close();
@@ -300,6 +309,8 @@ test("host swap, drag, renewal and promotion recovery at maximum time", async ({
     await click(b, "Game actions Delta");
     await click(b, "Resign");
     await click(b, "Confirm resignation");
+    await expect(a.locator("nav .again")).toBeVisible();
+    await click(a, "Settings");
     await click(a, "Leave room");
     await expect(a.getByPlaceholder("Your name")).toBeVisible();
   } finally {

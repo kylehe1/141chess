@@ -1,7 +1,14 @@
-import { memo, useEffect, useRef, useState, type CSSProperties } from "react";
+import {
+  memo,
+  useMemo,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import { Chess, type Color, type Square } from "chess.js";
 import { Chessboard } from "react-chessboard";
-import { opposite, type Board, type Cmd } from "./game";
+import { replay, opposite, type Board, type Cmd } from "./game";
 export type Send = (type: Cmd["type"], params?: Partial<Cmd>) => void;
 let offset = 0;
 export function sample(t: number) {
@@ -50,13 +57,31 @@ function Clock({ b, c, solo }: { b: Board; c: Color; solo: boolean }) {
     </span>
   );
 }
-export function layout(n: number, w: number, h: number) {
+export function Captures({ b, color }: { b: Board; color: Color }) {
+  const pieces = useMemo(() => {
+    const taken = { w: "", b: "" };
+    for (const m of replay(b).history({ verbose: true }))
+      if (m.captured)
+        taken[m.color] +=
+          (m.color === "w" ? "♟♞♝♜♛" : "♙♘♗♖♕")["pnbrq".indexOf(m.captured)] +
+          "\uFE0E";
+    return taken;
+  }, [b]);
+  return (
+    <div className="captures">
+      <small>Captured</small>
+      <span aria-label="Your captures">{pieces[color] || "—"}</span>
+      <span aria-label="Their captures">{pieces[opposite(color)] || "—"}</span>
+    </div>
+  );
+}
+export function layout(n: number, w: number, h: number, compact = false) {
   let size = 0,
     cols = 1;
   const gap = w < 700 ? 6 : Math.min(16, Math.round(w * 0.011));
   for (let i = 1; i <= n; i++) {
     const rows = Math.ceil(n / i),
-      height = (h - gap * (rows - 1)) / rows;
+      height = (h - gap * (rows - 1)) / rows - (compact ? 22 : 0);
     const s = Math.floor(
       Math.min((w - gap * (i - 1)) / i, height - Math.max(26, height * 0.115)),
     );
@@ -73,12 +98,25 @@ type Props = {
   name: string;
   self: string;
   me: number;
+  hidden?: boolean;
+  compact?: boolean;
   playing: boolean;
   notation: boolean;
   send: Send;
 };
 export const Game = memo(
-  function Game({ b, solo, name, self, me, playing, notation, send }: Props) {
+  function Game({
+    b,
+    solo,
+    name,
+    self,
+    me,
+    playing,
+    notation,
+    send,
+    hidden,
+    compact,
+  }: Props) {
     const c = me === b.seat ? opposite(solo) : solo;
     const mine = playing && !b.end && (me === 0 || me === b.seat);
     const enabled = mine && c === b.turn;
@@ -161,6 +199,7 @@ export const Game = memo(
         : (b.end?.winner === solo ? self : name) + " wins";
     return (
       <article
+        hidden={hidden}
         data-board={b.id}
         data-plies={b.moves.length}
         data-active={enabled}
@@ -334,10 +373,13 @@ export const Game = memo(
             </>
           )}
         </div>
+        {compact && <Captures b={b} color={c} />}
       </article>
     );
   },
   (a, b) =>
+    a.hidden === b.hidden &&
+    a.compact === b.compact &&
     a.b === b.b &&
     a.playing === b.playing &&
     a.notation === b.notation &&
