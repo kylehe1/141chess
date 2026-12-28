@@ -250,9 +250,11 @@ export const Game = memo(
       else action(claim ? "claim" : "move", { from: source, to, promotion });
       return true;
     };
+    // While waiting, left-clicks make premoves, so they keep the annotations.
+    const clearMarks = () => enabled && mark([]);
     const click = (square: string) => {
       if (!mine) return;
-      mark([]);
+      clearMarks();
       queue(undefined);
       if (g.get(square as Square)?.color === c) {
         select(from === square ? "" : square);
@@ -269,7 +271,7 @@ export const Game = memo(
       styles[s] = { boxShadow: "inset 0 0 0 100px #24cced72" };
     if (queued)
       for (const sq of [queued.from, queued.to])
-        styles[sq] = { background: "#fc9351" };
+        styles[sq] = { background: "#d62020" };
     if (from) {
       styles[from] = { background: "#5bc1d8" };
       for (const m of moves.filter(
@@ -338,15 +340,6 @@ export const Game = memo(
               >
                 Cancel claim
               </button>
-            ) : queued ? (
-              <button
-                className="notice"
-                onClick={cancel}
-                title="Cancel premove"
-                aria-label="Cancel premove"
-              >
-                {queued.from}–{queued.to} ×
-              </button>
             ) : b.offer === c ? (
               <small className="notice">Offered</small>
             ) : rights.length ? (
@@ -409,7 +402,9 @@ export const Game = memo(
                         k: "king",
                       }[g.get(sq)!.type]
                     : "empty")
-                : label}
+                : queued
+                  ? "Premove " + queued.from + " " + queued.to
+                  : label}
             </span>
             <Chessboard
               options={{
@@ -418,13 +413,13 @@ export const Game = memo(
                 boardOrientation: c === "w" ? "white" : "black",
                 showAnimations: false,
                 allowDrawingArrows: mine,
+                clearArrowsOnClick: enabled,
                 onSquareMouseDown: ({ square }, event) => {
                   if (event.button === 2) {
                     rightStart.current = square;
-                    queue(undefined);
                     select("");
                   }
-                  if (event.button === 0) mark([]);
+                  if (event.button === 0) clearMarks();
                 },
                 onSquareMouseUp: ({ square }, event) => {
                   if (event.button !== 2) return;
@@ -438,7 +433,7 @@ export const Game = memo(
                 },
                 onPieceDrag: ({ square }) => {
                   select(square ?? "");
-                  mark([]);
+                  clearMarks();
                   queue(undefined);
                 },
                 showNotation: notation,

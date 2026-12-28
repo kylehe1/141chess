@@ -559,7 +559,7 @@ h2 {
 .captures {
   height: 22px;
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 6px;
   white-space: nowrap;
   overflow-x: auto;
