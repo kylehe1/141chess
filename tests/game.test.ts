@@ -34,6 +34,6 @@ test("independent 5+2 deadlines", () => {
   assert.equal(b.end?.winner, "b");
   assert.ok(!a.end);
   settle(r, 400000);
-  assert.equal(a.end?.at, 304000);
+  assert.equal(r.boards[0].end?.at, 304000);
   assert.equal(r.phase, "results");
 });
