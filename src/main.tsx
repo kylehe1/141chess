@@ -22,6 +22,10 @@ import {
 import { Game, layout, sample } from "./Board";
 import { Results } from "./results";
 import "./style.css";
+let lastPacket = performance.now(),
+  probe = "",
+  sentAt = 0,
+  latency = 0;
 let socket: WebSocket,
   state: View | undefined,
   online = false,
@@ -39,10 +43,15 @@ function send(type: Cmd["type"], args: Partial<Cmd> = {}) {
     render();
     return;
   }
+  const id = crypto.randomUUID();
+  if (type === "sync") {
+    probe = id;
+    sentAt = performance.now();
+  }
   socket.send(
     JSON.stringify({
       type,
-      id: crypto.randomUUID(),
+      id,
       room: state?.code || path(),
       round: state?.round || "",
       lobby: state?.lobby || 0,
@@ -55,13 +64,25 @@ async function connect() {
     await fetch("/api/ws", { cache: "no-store" });
     socket = new WebSocket(location.origin.replace("http", "ws") + "/api/ws");
     socket.onopen = () => {
-      online = true;
+      online = !state;
+      lastPacket = performance.now();
       retry = 500;
       if (/^[A-Z2-9]{6}$/.test(path())) send("resume");
       render();
     };
     socket.onmessage = (e) => {
+      lastPacket = performance.now();
       const m = JSON.parse(e.data);
+      if (m.alive) return;
+      if (m.sample && m.id === probe) {
+        const half = (performance.now() - sentAt) / 2;
+        if (half < 1000) {
+          latency = half;
+          sample(m.sample + half);
+        }
+        return;
+      }
+      online = true;
       if (m.exit === "Seat removed") {
         location.replace("/");
         return;
@@ -77,7 +98,9 @@ async function connect() {
       }
       if (m.state) {
         if (!state) error = "";
-        sample(m.t);
+        if (!state || state.code !== m.state.code)
+          setTimeout(() => send("sync"), 100);
+        sample(m.t + latency);
         const next: View = m.state;
         if (state?.round === next.round)
           for (const [i, b] of next.boards.entries()) {
@@ -101,6 +124,11 @@ async function connect() {
     setTimeout(connect, 2000);
   }
 }
+setInterval(() => {
+  if (socket?.readyState !== 1) return;
+  if (performance.now() - lastPacket > 35000) socket.close();
+  else if (state && online) send("sync");
+}, 30000);
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden && online && state) send("sync");
 });
@@ -364,6 +392,10 @@ function SettingsPanel({
           />{" "}
           Board coordinates
         </label>
+        <p>
+          Solo {r.color === "w" ? "White" : "Black"} · {r.settings.solo}s vs{" "}
+          {r.settings.other}s · +{r.settings.inc}s
+        </p>
         {r.players.map((p, i) => (
           <div className="member" key={i}>
             <span>
@@ -438,6 +470,9 @@ function Room({ r }: { r: View }) {
     addEventListener("resize", update);
     return () => removeEventListener("resize", update);
   }, []);
+  useEffect(() => {
+    show(false);
+  }, [r.phase]);
   const [w, h] = dims,
     waiting = r.phase === "lobby",
     me = r.players[r.me],

@@ -59,12 +59,16 @@ server.on("upgrade", (req, socket, head) => {
   }
   wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
 });
+// A successful CAS linearizes the whole command. A lost race replays it
+// against a new Redis timestamp, membership list and board version.
 const commit = `
 if (redis.call('get',KEYS[1]) or '')~=ARGV[1] then return 0 end
 redis.call('set',KEYS[1],ARGV[2],'EX',86400)
+if ARGV[4]~='' then
 redis.call('xadd',KEYS[2],'MAXLEN',64,'*','rev',ARGV[3])
 redis.call('expire',KEYS[2],86400)
-if ARGV[4]~='' then redis.call('publish',KEYS[3],ARGV[4]) end
+redis.call('publish',KEYS[3],ARGV[4])
+end
 return 1`;
 async function transaction(
   code: string,
@@ -120,15 +124,30 @@ wss.on("connection", (ws, req) => {
     queued = 0,
     lastPong = Date.now();
   let timer: NodeJS.Timeout | undefined;
+  // Subscribe before reading and buffer the newest full snapshot during admission.
+  let joining = "",
+    pending: { r: Room; t: number } | undefined;
+  function flushPending() {
+    const event = pending;
+    joining = "";
+    pending = undefined;
+    if (event) deliver(event.r, event.t);
+  }
   function send(data: object) {
     if (ws.readyState === 1) ws.send(JSON.stringify(data));
   }
   function deliver(r: Room, t: number, force = false) {
+    if (!code && joining === r.code && (!pending || pending.r.rev < r.rev))
+      pending = { r, t };
     if (closed || code !== r.code || r.rev < rev || (!force && r.rev === rev))
       return;
     const me = r.players.findIndex((p) => p.key === key);
     if (me < 0 || r.players[me].connection !== connection) {
       if (rev >= 0) {
+        if (me >= 0 && !r.players[me].connection) {
+          ws.close(1012);
+          return;
+        }
         send({ exit: me < 0 ? "Seat removed" : "Active in another tab" });
         ws.close(4000);
       }
@@ -144,7 +163,7 @@ wss.on("connection", (ws, req) => {
   listeners.add(deliver);
   async function processAction(a?: Cmd, disconnect = false) {
     await subscribed;
-    if (a && ["create", "join"].includes(a.type)) {
+    if (a && ["create", "join", "resume"].includes(a.type)) {
       const k = prefix + "limit:" + ip + a.type;
       const n = await db.incr(k);
       if (n === 1) await db.expire(k, 60);
@@ -166,7 +185,11 @@ wss.on("connection", (ws, req) => {
             () => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[randomInt(32)],
           ).join("")
         : a?.room);
-    if (!room) return;
+    if (!room) {
+      if (a) send({ error: "Enter a room code" });
+      return;
+    }
+    if (!code) joining = room;
     let error = "",
       exit = "";
     const { r, t } = await transaction(room, (r, t) => {
@@ -196,6 +219,10 @@ wss.on("connection", (ws, req) => {
           return r;
         }
         if (p) {
+          if (r.phase === "lobby" && p.ready) {
+            p.ready = false;
+            r.lobby++;
+          }
           p.connection = connection;
           p.seen = t;
         } else if (a.type === "resume") exit = "Enter your name to join";
@@ -220,10 +247,12 @@ wss.on("connection", (ws, req) => {
         return r;
       }
       p.seen = t;
-      if (!a || a.type === "sync" || r.requests.includes(a.id)) return r;
+      if (!a || a.type === "sync") return r;
+      const request = digest(key + a.id);
+      if (r.requests.includes(request)) return r;
       try {
         act(r, i, a, t);
-        r.requests = [...r.requests.slice(-255), a.id];
+        r.requests = [...r.requests.slice(-255), request];
       } catch (e) {
         error = (e as Error).message;
       }
@@ -231,12 +260,15 @@ wss.on("connection", (ws, req) => {
     });
     if (disconnect) return;
     if (exit) {
+      flushPending();
       send({ exit });
       return;
     }
     if (error) send({ error });
     if (!code && !error) code = room;
-    deliver(r, t, true);
+    deliver(r, t, !!error || a?.type === "sync");
+    flushPending();
+    if (a?.type === "sync") send({ sample: t, id: a.id });
   }
   let chain = Promise.resolve();
   function enqueue(a?: Cmd, disconnect = false) {
@@ -269,7 +301,10 @@ wss.on("connection", (ws, req) => {
   const beat = setInterval(() => {
     if (Date.now() - lastPong > 24000) return ws.terminate();
     ws.ping();
-    if (code) enqueue();
+    if (code) {
+      enqueue();
+      send({ alive: true });
+    }
   }, 10000);
   ws.on("error", () => ws.terminate());
   ws.on("close", () => {
