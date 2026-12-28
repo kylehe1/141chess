@@ -95,6 +95,7 @@ export type Room = {
   requests: string[];
 };
 export type View = Omit<Room, "players" | "requests"> & {
+  tally: { wins: number; draws: number; losses: number; active: number };
   me: number;
   players: { name: string; ready: boolean; online: boolean }[];
 };
@@ -150,6 +151,12 @@ export function view(r: Room, me: number): View {
       online: !!p.connection,
     })),
     me,
+    tally: {
+      wins: boards.filter((b) => b.end?.winner === r.color).length,
+      losses: boards.filter((b) => b.end?.winner === opposite(r.color)).length,
+      draws: boards.filter((b) => b.end?.winner === "draw").length,
+      active: boards.filter((b) => !b.end).length,
+    },
     boards:
       me && r.phase === "playing" && !boards[me - 1].end
         ? [boards[me - 1]]
