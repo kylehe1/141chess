@@ -1,0 +1,6 @@
+{
+  "framework": "vite",
+  "outputDirectory": "dist",
+  "functions": { "api/ws.ts": { "maxDuration": 300 } },
+  "rewrites": [{ "source": "/room/:code", "destination": "/index.html" }]
+}
