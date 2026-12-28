@@ -37,3 +37,101 @@ test("independent 5+2 deadlines", () => {
   assert.equal(r.boards[0].end?.at, 304000);
   assert.equal(r.phase, "results");
 });
+import { Chess } from "chess.js";
+import { canMate, view } from "../src/game.js";
+function position(fen?: string) {
+  const r = match(),
+    b = r.boards[0];
+  if (fen) {
+    b.initial = b.fen = fen;
+    b.turn = new Chess(fen).turn();
+  }
+  function play(uci: string, claim = false) {
+    act(
+      r,
+      b.turn === "w" ? 0 : 1,
+      {
+        type: claim ? "claim" : "move",
+        board: b.id,
+        round: r.round,
+        version: b.moves.length,
+        from: uci.slice(0, 2) || undefined,
+        to: uci.slice(2, 4) || undefined,
+        promotion: uci[4],
+      } as Cmd,
+      1,
+    );
+  }
+  return { r, b, play };
+}
+test("legal castling, en passant, underpromotion and stalemate", () => {
+  const { b, play } = position();
+  "e2e4 a7a6 e4e5 d7d5 e5d6 e7d6 g1f3 b8c6 f1e2 c8g4 e1g1"
+    .split(" ")
+    .forEach((m) => play(m));
+  assert.equal(b.moves.at(-1), "O-O");
+  assert.equal(b.moves[4], "exd6");
+  const p = position("7k/P7/8/8/8/8/8/7K w - - 0 1");
+  assert.throws(() => p.play("a7a8"));
+  p.play("a7a8n");
+  assert.equal(p.b.end?.reason, "Insufficient material");
+  const s = position("7k/5K2/8/6Q1/8/8/8/8 w - - 0 1");
+  s.play("g5g6");
+  assert.equal(s.b.end?.reason, "Stalemate");
+});
+test("claim before intended third occurrence and automatic fifth occurrence", () => {
+  const cycle = ["g1f3", "g8f6", "f3g1", "f6g8"];
+  const p = position(),
+    q = position();
+  for (let i = 0; i < 16; i++) {
+    if (i < 8) p.play(cycle[i % 4], i === 7);
+    assert.ok(!q.b.end);
+    q.play(cycle[i % 4]);
+  }
+  assert.equal(p.b.moves.length, 7);
+  assert.equal(p.b.end?.reason, "Claimed draw");
+  assert.equal(q.b.end?.reason, "Fivefold repetition");
+});
+test("50 and 75 moves with checkmate precedence", () => {
+  for (const n of [99, 149]) {
+    const { b, play } = position("7k/5K2/8/6Q1/8/8/8/8 w - - " + n + " 80");
+    play("g5g4", n === 99);
+    assert.equal(b.end?.reason, n === 99 ? "Claimed draw" : "75 moves");
+  }
+  const { b, play } = position("7k/5K2/8/6Q1/8/8/8/8 w - - 149 80");
+  play("g5g7");
+  assert.equal(b.end?.reason, "Checkmate");
+});
+test("flag against bare king, bishop and knight material", () => {
+  const { b, r } = position("7k/8/8/8/8/8/8/R6K w - - 0 1");
+  settle(r, 300000);
+  assert.equal(b.end?.winner, "draw");
+  assert.equal(
+    canMate(new Chess("7k/8/8/8/8/8/8/R4b1K w - - 0 1"), "b"),
+    false,
+  );
+  assert.equal(canMate(new Chess("7k/8/8/8/8/8/8/R4n1K w - - 0 1"), "b"), true);
+});
+test("rematch ignores old deadline, rejects stale round, hides other games", () => {
+  const r = match(),
+    old = r.round;
+  assert.equal(view(r, 1).boards.length, 1);
+  assert.ok(!JSON.stringify(view(r, 1)).includes("connection"));
+  settle(r, 400000);
+  r.players.forEach((p) => {
+    p.connection = "session";
+    p.seen = 400000;
+  });
+  act(r, 0, { type: "reset", round: old } as Cmd, 400001);
+  assert.throws(() => act(r, 0, { type: "ready", round: old } as Cmd, 400002));
+  for (let i = 0; i < 3; i++)
+    act(
+      r,
+      i,
+      { type: "ready", round: r.round, lobby: r.lobby, value: true } as Cmd,
+      400003,
+    );
+  settle(r, 400004);
+  assert.equal(r.phase, "playing");
+  assert.ok(r.boards.every((b) => !b.end && b.w === 300000));
+});
