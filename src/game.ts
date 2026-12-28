@@ -1,0 +1,355 @@
+import { Chess, DEFAULT_POSITION, type Color } from "chess.js";
+import { z } from "zod";
+export const settings = z.object({
+  capacity: z.int().min(1).max(8),
+  solo: z.int().min(10).max(7200),
+  other: z.int().min(10).max(7200),
+  inc: z.int().min(0).max(120),
+  color: z.enum(["w", "b", "random"]),
+});
+export type Settings = z.infer<typeof settings>;
+export const defaults: Settings = {
+  capacity: 5,
+  solo: 300,
+  other: 300,
+  inc: 0,
+  color: "w",
+};
+const square = z.string().regex(/^[a-h][1-8]$/);
+export const command = z.object({
+  id: z.uuid(),
+  room: z
+    .string()
+    .regex(/^[A-Z2-9]{6}$/)
+    .or(z.literal("")),
+  round: z.string().max(36),
+  lobby: z.int(),
+  type: z.enum([
+    "create",
+    "join",
+    "resume",
+    "ready",
+    "remove",
+    "swap",
+    "edit",
+    "leave",
+    "move",
+    "resign",
+    "offer",
+    "accept",
+    "decline",
+    "claim",
+    "reset",
+    "sync",
+  ]),
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(20)
+    .regex(/^[^"\\\x00-\x1f\u202a-\u202e]+$/)
+    .optional(),
+  settings: settings.optional(),
+  value: z.boolean().optional(),
+  seat: z.int().optional(),
+  board: z.string().optional(),
+  version: z.int().optional(),
+  from: square.optional(),
+  to: square.optional(),
+  promotion: z.enum(["q", "r", "b", "n"]).optional(),
+});
+export type Cmd = z.infer<typeof command>;
+export type Player = {
+  name: string;
+  key: string;
+  connection: string;
+  seen: number;
+  ready: boolean;
+};
+export type Board = {
+  id: string;
+  seat: number;
+  initial: string;
+  fen: string;
+  moves: string[];
+  w: number;
+  b: number;
+  turn: Color;
+  since: number;
+  offer?: Color;
+  last?: string[];
+  end?: { at: number; reason: string; winner: Color | "draw" };
+};
+export type Room = {
+  code: string;
+  rev: number;
+  lobby: number;
+  round: string;
+  phase: "lobby" | "playing" | "results";
+  players: Player[];
+  host: number;
+  settings: Settings;
+  color: Color;
+  boards: Board[];
+  start: number;
+  requests: string[];
+};
+export type View = Omit<Room, "players" | "requests"> & {
+  tally: { wins: number; draws: number; losses: number; active: number };
+  me: number;
+  players: { name: string; ready: boolean; online: boolean }[];
+};
+export const opposite = (c: Color) => (c === "w" ? "b" : "w");
+export function board(seat: number, s: Settings, c: Color, start = 0): Board {
+  return {
+    seat,
+    id: String(seat),
+    initial: DEFAULT_POSITION,
+    fen: DEFAULT_POSITION,
+    moves: [],
+    w: 1000 * (c === "w" ? s.solo : s.other),
+    b: 1000 * (c === "b" ? s.solo : s.other),
+    since: start,
+    turn: "w",
+  };
+}
+export function reset(r: Room) {
+  r.lobby++;
+  r.players.forEach((p) => (p.ready = false));
+}
+export function configure(r: Room, s: Settings) {
+  r.settings = s;
+  r.color = s.color === "random" ? (Math.random() < 0.5 ? "w" : "b") : s.color;
+  reset(r);
+}
+export function create(code: string, p: Player, s: Settings): Room {
+  const r: Room = {
+    code,
+    rev: 0,
+    lobby: 0,
+    phase: "lobby",
+    round: crypto.randomUUID(),
+    players: [p],
+    host: 0,
+    settings: s,
+    color: "w",
+    boards: [],
+    start: 0,
+    requests: [],
+  };
+  configure(r, s);
+  return r;
+}
+export function view(r: Room, me: number): View {
+  const { players, requests, boards, ...rest } = r;
+  void requests;
+  return {
+    ...rest,
+    players: players.map((p) => ({
+      name: p.name,
+      ready: p.ready,
+      online: !!p.connection,
+    })),
+    me,
+    tally: {
+      wins: boards.filter((b) => b.end?.winner === r.color).length,
+      losses: boards.filter((b) => b.end?.winner === opposite(r.color)).length,
+      draws: boards.filter((b) => b.end?.winner === "draw").length,
+      active: boards.filter((b) => !b.end).length,
+    },
+    boards:
+      me && r.phase === "playing" && !boards[me - 1].end
+        ? [boards[me - 1]]
+        : boards,
+  };
+}
+export function replay(b: Board, n = b.moves.length) {
+  const g = new Chess(b.initial);
+  for (const san of b.moves.slice(0, n)) g.move(san);
+  return g;
+}
+export function canMate(g: Chess, c: Color) {
+  const pieces = g
+    .board()
+    .flat()
+    .filter((p) => p && p.type !== "k");
+  const own = pieces.filter((p) => p?.color === c);
+  if (!own.length || g.isInsufficientMaterial()) return false;
+  if (own.length === 1 && own[0]?.type === "n")
+    return pieces.some((p) => p?.color !== c && p?.type !== "q");
+  if (own.every((p) => p?.type === "b")) {
+    const bishops = pieces.filter((p) => p?.type === "b");
+    return (
+      pieces.some((p) => p?.type === "p" || p?.type === "n") ||
+      new Set(bishops.map((p) => g.squareColor(p!.square))).size > 1
+    );
+  }
+  return true;
+}
+export const deadline = (b: Board) => b.since + b[b.turn];
+export function settle(r: Room, t: number) {
+  for (const p of r.players)
+    if (p.connection && t - p.seen >= 30000) {
+      p.connection = "";
+      p.ready = false;
+      if (r.phase === "lobby") r.lobby++;
+    }
+  const host = r.players[r.host];
+  if (host && !host.connection && t - host.seen >= 60000) {
+    const next = r.players.findIndex((p) => p.connection);
+    if (next >= 0) r.host = next;
+  }
+  for (const b of r.boards)
+    if (!b.end && t >= deadline(b)) {
+      const other = opposite(b.turn);
+      b.end = {
+        at: deadline(b),
+        reason: "Timeout",
+        winner: canMate(new Chess(b.fen), other) ? other : "draw",
+      };
+      b[b.turn] = 0;
+    }
+  if (r.phase === "playing" && r.boards.every((b) => b.end))
+    r.phase = "results";
+}
+function requireThat(ok: unknown, msg = "Action unavailable"): asserts ok {
+  if (!ok) throw Error(msg);
+}
+export function repetitions(g: Chess) {
+  const key = (fen: string) => fen.split(" ").slice(0, 4).join(" ");
+  const h = g.history({ verbose: true });
+  return 1 + h.filter((m) => key(m.before) === key(g.fen())).length;
+}
+export function act(r: Room, i: number, a: Cmd, t: number) {
+  requireThat(r.round === a.round, "Round changed");
+  const p = r.players[i];
+  requireThat(p?.connection, "Reconnect first");
+  if (a.type === "reset" && r.phase === "results") {
+    r.phase = "lobby";
+    r.boards = [];
+    r.start = 0;
+    r.round = crypto.randomUUID();
+    configure(r, r.settings);
+    return;
+  }
+  if (r.phase !== "playing") {
+    requireThat(r.lobby === a.lobby, "Lobby changed. Try again.");
+    if (a.type === "leave" || a.type === "remove") {
+      const j = a.type === "leave" ? i : a.seat;
+      requireThat(
+        j !== undefined &&
+          r.players[j] &&
+          (j === i || (r.host === i && r.phase === "lobby")),
+      );
+      const host = r.players[r.host];
+      r.players.splice(j, 1);
+      r.host = Math.max(0, r.players.indexOf(host));
+      if (r.phase === "results") {
+        r.phase = "lobby";
+        r.round = crypto.randomUUID();
+        r.boards = [];
+        r.start = 0;
+      }
+      reset(r);
+      return;
+    }
+    requireThat(r.phase === "lobby", "Match completed");
+    if (a.type === "ready") {
+      requireThat(a.value !== undefined);
+      p.ready = a.value;
+      if (
+        r.players.length > 1 &&
+        r.players.every((x) => x.ready && x.connection)
+      ) {
+        r.start = t;
+        r.phase = "playing";
+        r.boards = r.players
+          .slice(1)
+          .map((_, j) => board(j + 1, r.settings, r.color, t));
+      }
+      return;
+    }
+    requireThat(i === r.host, "Host only");
+    if (a.type === "edit" && a.settings) {
+      requireThat(
+        a.settings.capacity >= r.players.length - 1,
+        "Remove extra seats first",
+      );
+      configure(r, a.settings);
+      return;
+    }
+    if (a.type === "swap" && a.seat && r.players[a.seat]) {
+      const h = r.players[i];
+      [r.players[0], r.players[a.seat]] = [r.players[a.seat], r.players[0]];
+      r.host = r.players.indexOf(h);
+      reset(r);
+      return;
+    }
+    throw Error("Invalid lobby action");
+  }
+  const b = r.boards.find((x) => x.id === a.board);
+  requireThat(b && !b.end && (i === 0 || i === b.seat), "Board unavailable");
+  requireThat(b.moves.length === a.version, "Position changed");
+  const c = i === 0 ? r.color : opposite(r.color);
+  const finish = (reason: string, winner: Color | "draw") => {
+    b.end = { reason, winner, at: t };
+    delete b.offer;
+  };
+  if (a.type === "offer") {
+    requireThat(!b.offer);
+    b.offer = c;
+    return;
+  }
+  if (a.type === "decline" || a.type === "accept") {
+    requireThat(b.offer === opposite(c));
+    if (a.type === "decline") {
+      delete b.offer;
+      return;
+    }
+    b[b.turn] -= t - b.since;
+    finish("Agreed draw", "draw");
+    return;
+  }
+  if (a.type === "resign") {
+    b[b.turn] -= t - b.since;
+    finish("Resigned", opposite(c));
+    return;
+  }
+  requireThat(c === b.turn, "Wait for your turn");
+  requireThat(a.type === "move" || a.type === "claim");
+  const g = replay(b);
+  let san = "";
+  if (a.type === "move" || a.from || a.to) {
+    requireThat(a.from && a.to);
+    try {
+      const m = g.move({ from: a.from, to: a.to, promotion: a.promotion });
+      requireThat(m.promotion === a.promotion);
+      san = m.san;
+    } catch {
+      throw Error("Illegal move");
+    }
+  }
+  if (a.type === "claim") {
+    requireThat(
+      g.isThreefoldRepetition() || g.isDrawByFiftyMoves(),
+      "No claim available",
+    );
+    b[c] -= t - b.since;
+    finish("Claimed draw", "draw");
+    return;
+  }
+  b[c] += r.settings.inc * 1000 - (t - b.since);
+  b.since = t;
+  b.last = [a.from!, a.to!];
+  b.turn = g.turn();
+  b.fen = g.fen();
+  b.moves.push(san);
+  if (b.offer === opposite(c)) delete b.offer;
+  if (g.isCheckmate()) finish("Checkmate", c);
+  else if (g.isStalemate()) finish("Stalemate", "draw");
+  else if (g.isInsufficientMaterial()) finish("Insufficient material", "draw");
+  else if (g.moveNumber() && Number(g.fen().split(" ")[4]) >= 150)
+    finish("75 moves", "draw");
+  else if (g.isThreefoldRepetition() && repetitions(g) >= 5)
+    finish("Fivefold repetition", "draw");
+}

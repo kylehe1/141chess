@@ -1,0 +1,11 @@
+node_modules
+dist
+.vercel
+.env*
+!.env.example
+CHESS-1VX.md
+*-reference.*
+test-results
+playwright-report
+shots
+.DS_Store

@@ -1,0 +1,744 @@
+import { createRoot } from "react-dom/client";
+import { useState, useEffect } from "react";
+import {
+  ChessKnight,
+  Volume2,
+  VolumeX,
+  Maximize,
+  Settings2,
+  Copy,
+  X,
+  Check,
+} from "lucide-react";
+import {
+  board,
+  defaults,
+  opposite,
+  replay,
+  type Settings,
+  type View,
+  type Cmd,
+} from "./game";
+import { Game, layout, sample } from "./Board";
+import { Results } from "./results";
+import "./style.css";
+let pendingLobby: number | undefined;
+let lastPacket = performance.now(),
+  probe = "",
+  sentAt = 0,
+  latency = 0;
+let socket: WebSocket,
+  state: View | undefined,
+  online = false,
+  error = "",
+  retry = 500;
+const root = createRoot(document.getElementById("root")!);
+function render() {
+  root.render(<App />);
+}
+const path = () => location.pathname.split("/")[2]?.toUpperCase() || "";
+function send(type: Cmd["type"], args: Partial<Cmd> = {}) {
+  error = "";
+  if (socket?.readyState !== 1) {
+    error = "Reconnecting…";
+    render();
+    return;
+  }
+  const id = crypto.randomUUID();
+  if (state && ["swap", "remove", "edit"].includes(type)) {
+    pendingLobby = state.lobby;
+    render();
+  }
+  if (type === "sync") {
+    probe = id;
+    sentAt = performance.now();
+  }
+  socket.send(
+    JSON.stringify({
+      type,
+      id,
+      room: state?.code || path(),
+      round: state?.round || "",
+      lobby: state?.lobby || 0,
+      ...args,
+    }),
+  );
+}
+async function connect() {
+  try {
+    await fetch("/api/ws", { cache: "no-store" });
+    socket = new WebSocket(location.origin.replace("http", "ws") + "/api/ws");
+    socket.onopen = () => {
+      online = !state;
+      lastPacket = performance.now();
+      retry = 500;
+      if (/^[A-Z2-9]{6}$/.test(path())) send("resume");
+      render();
+    };
+    socket.onmessage = (e) => {
+      lastPacket = performance.now();
+      const m = JSON.parse(e.data);
+      if (m.alive) return;
+      if (m.sample && m.id === probe) {
+        const half = (performance.now() - sentAt) / 2;
+        if (half < 1000) {
+          latency = half;
+          sample(m.sample + half);
+        }
+        return;
+      }
+      online = true;
+      if (m.exit === "Seat removed") {
+        location.replace("/");
+        return;
+      }
+      if (m.exit) {
+        state = undefined;
+        error = m.exit === "Enter your name to join" ? "" : m.exit;
+      }
+      if (m.error) {
+        pendingLobby = undefined;
+        error = m.error;
+        render();
+        return;
+      }
+      if (m.state) {
+        if (!state) error = "";
+        if (!state || state.code !== m.state.code)
+          setTimeout(() => send("sync"), 100);
+        sample(m.t + latency);
+        const next: View = m.state;
+        if (next.lobby !== pendingLobby) pendingLobby = undefined;
+        if (state?.round === next.round)
+          for (const [i, b] of next.boards.entries()) {
+            const old = state.boards.find((x) => x.id === b.id);
+            if (old && JSON.stringify(old) === JSON.stringify(b))
+              next.boards[i] = old;
+            else if (old && b.moves.length > old.moves.length) tick();
+          }
+        state = next;
+        history.replaceState(null, "", "/room/" + state!.code);
+      }
+      render();
+    };
+    socket.onclose = (e) => {
+      pendingLobby = undefined;
+      online = false;
+      render();
+      if (e.code !== 4000)
+        setTimeout(connect, (retry = Math.min(6000, retry * 2)));
+    };
+  } catch {
+    setTimeout(connect, 2000);
+  }
+}
+setInterval(() => {
+  if (socket?.readyState !== 1) return;
+  if (performance.now() - lastPacket > 35000) socket.close();
+  else if (state && online) send("sync");
+}, 30000);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && online && state) send("sync");
+});
+let audio: AudioContext | undefined,
+  lastSound = 0;
+document.addEventListener("pointerdown", () => {
+  if (window.AudioContext) {
+    audio ??= new AudioContext();
+    void audio.resume();
+  }
+});
+function tick() {
+  if (
+    !audio ||
+    localStorage.muted === "1" ||
+    performance.now() - lastSound < 150
+  )
+    return;
+  lastSound = performance.now();
+  const tone = audio.createOscillator(),
+    gain = audio.createGain();
+  tone.frequency.value = 440;
+  tone.frequency.exponentialRampToValueAtTime(120, audio.currentTime + 0.05);
+  gain.gain.value = 0.09;
+  gain.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + 0.08);
+  tone.connect(gain).connect(audio.destination);
+  tone.start();
+  tone.stop(audio.currentTime + 0.09);
+}
+function Controls({ s, set }: { s: Settings; set: (s: Settings) => void }) {
+  const [custom, setCustom] = useState(
+    ![60, 180, 300, 600, 900].includes(s.solo),
+  );
+  const [extra, setExtra] = useState(![0, 1, 2, 3, 5].includes(s.inc));
+  const [different, diff] = useState(s.other !== s.solo);
+  const time = (v: number) =>
+    set({ ...s, solo: v, other: different ? s.other : v });
+  return (
+    <>
+      <label>Opponents</label>
+      <div className="choices">
+        {Array.from({ length: 8 }, (_, i) => (
+          <button
+            key={i}
+            aria-pressed={s.capacity === i + 1}
+            onClick={() => set({ ...s, capacity: i + 1 })}
+          >
+            {i + 1}
+          </button>
+        ))}
+      </div>
+      <div className="fields">
+        <label>
+          Time per player
+          <select
+            value={custom ? 0 : s.solo}
+            onChange={(e) => {
+              setCustom(!+e.target.value);
+              if (+e.target.value) time(+e.target.value);
+            }}
+          >
+            {[1, 3, 5, 10, 15].map((n) => (
+              <option key={n} value={n * 60}>
+                {n} min
+              </option>
+            ))}
+            <option value={0}>Custom</option>
+          </select>
+          {custom && (
+            <input
+              aria-label="Solo seconds"
+              type="number"
+              min={10}
+              max={7200}
+              value={s.solo || ""}
+              onChange={(e) => time(+e.target.value)}
+            />
+          )}
+        </label>
+        <label>
+          Increment
+          <select
+            value={extra ? -1 : s.inc}
+            onChange={(e) => {
+              setExtra(+e.target.value < 0);
+              if (+e.target.value >= 0) set({ ...s, inc: +e.target.value });
+            }}
+          >
+            {[0, 1, 2, 3, 5].map((n) => (
+              <option key={n} value={n}>
+                + {n} sec
+              </option>
+            ))}
+            <option value={-1}>Custom</option>
+          </select>
+          {extra && (
+            <input
+              aria-label="Increment seconds"
+              type="number"
+              min={0}
+              max={120}
+              value={s.inc}
+              onChange={(e) => set({ ...s, inc: +e.target.value })}
+            />
+          )}
+        </label>
+      </div>
+      {(custom || extra) && (
+        <small>Time in seconds (10–7200) · Increment (0–120)</small>
+      )}
+      <label>Solo color</label>
+      <div className="choices">
+        {(["w", "b", "random"] as const).map((v, i) => (
+          <button
+            key={v}
+            aria-pressed={s.color === v}
+            onClick={() => set({ ...s, color: v })}
+          >
+            {["○ White", "● Black", "Random"][i]}
+          </button>
+        ))}
+      </div>
+      <label>
+        <input
+          type="checkbox"
+          checked={different}
+          onChange={() => {
+            diff(!different);
+            set({ ...s, other: s.solo });
+          }}
+        />{" "}
+        Set a different opponent time
+      </label>
+      {different && (
+        <label>
+          Opponent seconds
+          <input
+            type="number"
+            value={s.other || ""}
+            onChange={(e) => set({ ...s, other: +e.target.value })}
+          />
+        </label>
+      )}
+    </>
+  );
+}
+function Landing() {
+  const [name, rename] = useState<string>(localStorage.getItem("player") || "");
+  const [code, change] = useState(path());
+  const [join, toggle] = useState(!!path());
+  const [s, set] = useState(defaults);
+  function submit() {
+    if (join && !/^[A-Z2-9]{6}$/.test(code)) {
+      error = "Enter a six-character room code";
+      render();
+      return;
+    }
+    if (name.trim() && online)
+      return join
+        ? send("join", { room: code, name })
+        : send("create", { room: "", settings: s, name });
+  }
+  return (
+    <main className="center">
+      <div className="home">
+        <h1>
+          <ChessKnight size={40} strokeWidth={2.4} />
+          Chess <em>1vX</em>
+        </h1>
+        <p>Play up to eight friends at once.</p>
+        <section className="panel">
+          <div className="tabs">
+            <button aria-pressed={!join} onClick={() => toggle(false)}>
+              Create room
+            </button>
+            <button aria-pressed={join} onClick={() => toggle(true)}>
+              Join room
+            </button>
+          </div>
+          <label>
+            Display name
+            <input
+              placeholder="Your name"
+              maxLength={20}
+              value={name}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") submit();
+              }}
+              onChange={(e) => {
+                rename(e.target.value);
+                localStorage.setItem("player", e.target.value);
+              }}
+            />
+          </label>
+          {join ? (
+            <label>
+              Room code
+              <input
+                placeholder="ABC123"
+                value={code}
+                onChange={(e) =>
+                  change(
+                    e.target.value.trim().toUpperCase().split("/").pop() || "",
+                  )
+                }
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") submit();
+                }}
+              />
+            </label>
+          ) : (
+            <Controls s={s} set={set} />
+          )}
+          <button
+            className="green primary"
+            disabled={!online || !name.trim() || (join && !code)}
+            onClick={submit}
+          >
+            {join ? "Join Room" : "Create Room"}
+          </button>
+        </section>
+      </div>
+    </main>
+  );
+}
+function SettingsPanel({
+  r,
+  close,
+  notation,
+  change,
+}: {
+  r: View;
+  close: () => void;
+  notation: boolean;
+  change: (n: boolean) => void;
+}) {
+  const [s, set] = useState(r.settings);
+  const host = r.host === r.me,
+    waiting = r.phase === "lobby";
+  return (
+    <div className="backdrop">
+      <section
+        className="panel settings"
+        role="dialog"
+        aria-label="Room settings"
+      >
+        <div className="row">
+          <b>Room {r.code}</b>
+          <button onClick={close} aria-label="Close">
+            <X />
+          </button>
+        </div>
+        <label>
+          <input
+            type="checkbox"
+            checked={notation}
+            onChange={() => {
+              localStorage.coords = notation ? "0" : "1";
+              change(!notation);
+            }}
+          />{" "}
+          Board coordinates
+        </label>
+        <p>
+          Solo {r.color === "w" ? "White" : "Black"} · {r.settings.solo}s vs{" "}
+          {r.settings.other}s · +{r.settings.inc}s
+        </p>
+        {r.players.map((p, i) => (
+          <div className="member" key={i}>
+            <span>
+              {p.name} {i === 0 ? "· Solo" : ""} {i === r.host ? "· Host" : ""}
+            </span>
+            <small>{p.online ? "Online" : "Offline"}</small>
+            {host && waiting && (
+              <>
+                {i > 0 && (
+                  <button
+                    onClick={() => {
+                      send("swap", { seat: i });
+                      close();
+                    }}
+                  >
+                    Make solo
+                  </button>
+                )}
+                {i !== r.me && (
+                  <button
+                    onClick={() => {
+                      send("remove", { seat: i });
+                      close();
+                    }}
+                  >
+                    Remove
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        ))}
+        {host && waiting && (
+          <>
+            <Controls s={s} set={set} />
+            <button
+              className="green primary"
+              onClick={() => {
+                send("edit", { settings: s });
+                close();
+              }}
+            >
+              Save settings
+            </button>
+          </>
+        )}
+        {waiting && (
+          <button
+            className="danger primary"
+            onClick={() => {
+              send("leave");
+              close();
+            }}
+          >
+            Leave room
+          </button>
+        )}
+      </section>
+    </div>
+  );
+}
+function Room({ r }: { r: View }) {
+  const [dims, resize] = useState([innerWidth, innerHeight]);
+  const [settings, show] = useState(false),
+    [notation, change] = useState(localStorage.coords === "1"),
+    [muted, mute] = useState(localStorage.muted === "1"),
+    [copied, copy] = useState(false);
+  const [focused, focus] = useState(""),
+    [watch, spectate] = useState(false);
+  useEffect(() => {
+    const update = () => resize([innerWidth, innerHeight]);
+    addEventListener("resize", update);
+    return () => removeEventListener("resize", update);
+  }, []);
+  useEffect(() => {
+    show(false);
+  }, [r.phase]);
+  const [w, h] = dims,
+    waiting = r.phase === "lobby",
+    me = r.players[r.me],
+    solo = r.players[0],
+    opponent = !!r.me && !watch;
+  const boards = waiting
+    ? Array.from({ length: Math.max(1, r.players.length - 1) }, (_, i) =>
+        board(i + 1, r.settings, r.color),
+      )
+    : r.boards;
+  const own = boards.find((b) => b.seat === r.me);
+  const visible = opponent
+    ? [own!]
+    : focused && boards.some((b) => b.id === focused)
+      ? boards.filter((b) => b.id === focused)
+      : boards;
+  const mine = r.me ? opposite(r.color) : r.color;
+  const need = boards.filter(
+    (b) => !b.end && b.turn === mine && (!r.me || b.seat === r.me),
+  );
+  const nav = !opponent && boards.length > 1 && (w < 900 || !!focused);
+  const { size, cols, gap } = layout(
+    visible.length,
+    w - 12,
+    h - 56 - (opponent ? 106 : 0) - (nav ? 40 : 0),
+  );
+  const s = r.tally;
+  const captures = own
+    ? replay(own)
+        .history({ verbose: true })
+        .map((m) => (m.captured ? "♟♞♝♜♛"["pnbrq".indexOf(m.captured)] : ""))
+        .join("")
+    : "";
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(location.href);
+      copy(true);
+      setTimeout(() => copy(false), 1800);
+    } catch {
+      prompt("Copy invite link", location.href);
+    }
+  };
+  return (
+    <main className="room">
+      <nav>
+        <ChessKnight className="logo" />
+        <b>1 vs {r.players.length - 1}</b>
+        {waiting ? (
+          <>
+            <button onClick={copyLink} aria-label="Copy Invite Link">
+              {copied ? <Check /> : <Copy />}
+              {r.code}{" "}
+              <span className="wide">
+                {copied ? "Copied" : "Copy Invite Link"}
+              </span>
+            </button>
+            <small>
+              {r.players.length - 1}/{r.settings.capacity} seats ·{" "}
+              {r.color === "w" ? "White" : "Black"}{" "}
+              <span className="wide">
+                solo · {r.settings.solo}s / {r.settings.other}s +
+                {r.settings.inc}
+              </span>
+            </small>
+          </>
+        ) : (
+          <>
+            <span className="score">
+              {s.wins}W {s.draws}D {s.losses}L
+            </span>
+            <small>{s.active} active</small>
+            <b className="accent">{need.length} to move</b>
+          </>
+        )}
+        <div className="tools">
+          <button
+            aria-label="Sound"
+            aria-pressed={!muted}
+            onClick={() => {
+              localStorage.muted = muted ? "0" : "1";
+              mute(!muted);
+            }}
+          >
+            {muted ? <VolumeX /> : <Volume2 />}
+          </button>
+          {document.fullscreenEnabled && (
+            <button
+              aria-label="Fullscreen"
+              onClick={() =>
+                document.fullscreenElement
+                  ? document.exitFullscreen()
+                  : document.documentElement.requestFullscreen()
+              }
+            >
+              <Maximize />
+            </button>
+          )}
+          <button aria-label="Settings" onClick={() => show(true)}>
+            <Settings2 />
+          </button>
+        </div>
+      </nav>
+      {nav && (
+        <div className="switch">
+          <button onClick={() => focus("")}>All</button>
+          {boards.map((b) => (
+            <button
+              key={b.id}
+              className={!waiting && need.includes(b) ? "accent" : ""}
+              aria-pressed={focused === b.id}
+              onClick={() => focus(b.id)}
+            >
+              {b.id}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="arena">
+        <div
+          className="grid"
+          style={{
+            gridTemplateColumns: "repeat(" + cols + "," + size + "px)",
+            gap,
+          }}
+        >
+          {visible.map((b) => (
+            <Game
+              key={b.id}
+              b={b}
+              solo={r.color}
+              name={r.players[b.seat]?.name || "Open seat"}
+              self={solo.name}
+              me={r.me}
+              playing={!waiting && online}
+              notation={notation}
+              send={send}
+            />
+          ))}
+        </div>
+        {opponent && own && (
+          <section className="history" style={{ width: Math.max(280, size) }}>
+            <div className="row">
+              <b>
+                {solo.name} {solo.online ? "●" : "Offline"} vs {me.name}
+              </b>
+              <strong className="accent">
+                {waiting
+                  ? "Waiting"
+                  : own.end?.reason ||
+                    (need.length ? "Your move" : "Their move")}
+              </strong>
+            </div>
+            <div
+              className="moves"
+              ref={(el) => {
+                if (el) el.scrollLeft = el.scrollWidth;
+              }}
+            >
+              {own.moves
+                .map((m, i) => (i % 2 ? "" : 1 + i / 2 + ". ") + m)
+                .join(" ") || "No moves yet"}
+            </div>
+            <div className="row">
+              <span>Captured {captures || "—"}</span>
+              {own.end ? (
+                <button onClick={() => spectate(true)}>Watch games</button>
+              ) : (
+                !waiting && (
+                  <button
+                    onClick={() =>
+                      document
+                        .querySelector<HTMLButtonElement>(
+                          "article header button",
+                        )
+                        ?.click()
+                    }
+                  >
+                    Draw / Resign
+                  </button>
+                )
+              )}
+            </div>
+          </section>
+        )}
+      </div>
+      {waiting && (
+        <section
+          className={
+            "ready " + (!opponent && boards.length >= 5 ? "right" : "")
+          }
+        >
+          <h2>Waiting for players...</h2>
+          {r.players.map((p, i) => (
+            <div key={i} className="player">
+              <i
+                style={{
+                  background: [
+                    "#865648",
+                    "#496478",
+                    "#576346",
+                    "#745675",
+                    "#695845",
+                  ][i % 5],
+                }}
+              >
+                {p.name[0].toUpperCase()}
+              </i>
+              <b title={p.name}>{p.name}</b>
+              <small className={p.ready ? "yes" : "no"}>
+                {!p.online ? "OFFLINE" : p.ready ? "READY" : "NOT READY"}
+              </small>
+            </div>
+          ))}
+          <button
+            disabled={!online || pendingLobby !== undefined}
+            className={me.ready ? "neutral" : "green"}
+            onClick={() => send("ready", { value: !me.ready })}
+          >
+            {me.ready ? "Not Ready" : "Ready"}
+          </button>
+        </section>
+      )}
+      {settings && (
+        <SettingsPanel
+          r={r}
+          close={() => show(false)}
+          notation={notation}
+          change={change}
+        />
+      )}
+    </main>
+  );
+}
+function App() {
+  return (
+    <>
+      {!state ? (
+        <Landing />
+      ) : state.phase === "results" ? (
+        <Results r={state} send={send} />
+      ) : (
+        <Room key={state.round} r={state} />
+      )}
+      {(!online || error) && (
+        <button
+          role="alert"
+          className="alert"
+          onClick={() => {
+            if (!online) location.reload();
+            error = "";
+            render();
+          }}
+        >
+          {error || "Reconnecting…"} ×
+        </button>
+      )}
+    </>
+  );
+}
+render();
+connect();

@@ -1,0 +1,348 @@
+import { memo, useEffect, useRef, useState, type CSSProperties } from "react";
+import { Chess, type Color, type Square } from "chess.js";
+import { Chessboard } from "react-chessboard";
+import { opposite, type Board, type Cmd } from "./game";
+export type Send = (type: Cmd["type"], params?: Partial<Cmd>) => void;
+let offset = 0;
+export function sample(t: number) {
+  const next = t - performance.now();
+  offset = Math.abs(offset - next) > 250 ? next : 0.8 * offset + 0.2 * next;
+}
+export function format(ms: number) {
+  const n = Math.max(0, Math.ceil(ms / 100));
+  return (
+    Math.floor(n / 600) +
+    ":" +
+    String(Math.floor(n / 10) % 60).padStart(2, "0") +
+    "." +
+    (n % 10)
+  );
+}
+function Clock({ b, c, solo }: { b: Board; c: Color; solo: boolean }) {
+  const active = !b.end && !!b.since && c === b.turn;
+  const remaining = () =>
+    b[c] - (active ? Math.max(0, performance.now() + offset - b.since) : 0);
+  const ref = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!active) return;
+    const id = setInterval(() => {
+      if (ref.current) {
+        const ms = remaining();
+        ref.current.textContent = format(ms);
+        ref.current.classList.toggle("low", ms < 10000);
+      }
+    }, 50);
+    return () => clearInterval(id);
+  }, [active, b.since, b[c]]);
+  return (
+    <span
+      ref={ref}
+      role="timer"
+      aria-label={solo ? "Solo clock" : "Opponent clock"}
+      className={
+        "clock " +
+        (solo ? "ivory " : "") +
+        (active ? "active " : "") +
+        (active && remaining() < 10000 ? "low" : "")
+      }
+    >
+      {format(remaining())}
+    </span>
+  );
+}
+export function layout(n: number, w: number, h: number) {
+  let size = 0,
+    cols = 1;
+  const gap = w < 700 ? 6 : Math.min(16, Math.round(w * 0.011));
+  for (let i = 1; i <= n; i++) {
+    const rows = Math.ceil(n / i),
+      height = (h - gap * (rows - 1)) / rows;
+    const s = Math.floor(
+      Math.min((w - gap * (i - 1)) / i, height - Math.max(26, height * 0.115)),
+    );
+    if (s > size) {
+      size = s;
+      cols = i;
+    }
+  }
+  return { size, cols, gap };
+}
+type Props = {
+  b: Board;
+  solo: Color;
+  name: string;
+  self: string;
+  me: number;
+  playing: boolean;
+  notation: boolean;
+  send: Send;
+};
+export const Game = memo(
+  function Game({ b, solo, name, self, me, playing, notation, send }: Props) {
+    const c = me === b.seat ? opposite(solo) : solo;
+    const mine = playing && !b.end && (me === 0 || me === b.seat);
+    const enabled = mine && c === b.turn;
+    const [from, select] = useState(""),
+      [menu, setMenu] = useState(""),
+      [claim, setClaim] = useState(false);
+    const promoKey =
+      "promotion:" + self + ":" + name + ":" + b.since + ":" + b.id;
+    const [promo, promote] = useState<string[]>(() =>
+      JSON.parse(sessionStorage.getItem(promoKey) || "[]"),
+    );
+    useEffect(() => {
+      if (promo.length) sessionStorage.setItem(promoKey, JSON.stringify(promo));
+      else sessionStorage.removeItem(promoKey);
+    }, [promo, promoKey]);
+    const [cursor, focus] = useState(-1);
+    const g = new Chess(b.fen);
+    const moves = enabled ? g.moves({ verbose: true }) : [];
+    const action = (type: Cmd["type"], params: Partial<Cmd> = {}) => {
+      send(type, { board: b.id, version: b.moves.length, ...params });
+      setMenu("");
+      setClaim(false);
+      select("");
+      promote([]);
+    };
+    const attempt = (
+      source: string,
+      to: string,
+      promotion?: Cmd["promotion"],
+    ) => {
+      const m = moves.find((x) => x.from === source && x.to === to);
+      if (!m) return false;
+      if (m.promotion && !promotion) promote([source, to]);
+      else action(claim ? "claim" : "move", { from: source, to, promotion });
+      return true;
+    };
+    const click = (square: string) => {
+      if (enabled && !attempt(from, square))
+        select(
+          square !== from && moves.some((m) => m.from === square) ? square : "",
+        );
+    };
+    const styles: Record<string, CSSProperties> = {};
+    for (const s of b.last || [])
+      styles[s] = { boxShadow: "inset 0 0 0 100px #24cced72" };
+    if (from) {
+      styles[from] = { background: "#5bc1d8" };
+      for (const m of moves.filter((m) => m.from === from))
+        styles[m.to] = {
+          backgroundImage: m.captured
+            ? "radial-gradient(transparent 55%,#25343d66 56%)"
+            : "radial-gradient(#182c4044 21%,transparent 23%)",
+        };
+    }
+    if (g.inCheck())
+      styles[g.findPiece({ type: "k", color: g.turn() })[0]] = {
+        background: "#ef6161",
+      };
+    function squareAt(i: number) {
+      const n = c === "w" ? i : 63 - i;
+      return ("abcdefgh"[n % 8] + (8 - Math.floor(n / 8))) as Square;
+    }
+    const sq = squareAt(cursor < 0 ? 0 : cursor);
+    if (cursor >= 0)
+      styles[sq] = {
+        ...styles[sq],
+        outline: "3px solid #f6b728",
+        outlineOffset: -3,
+      };
+    const label = b.end
+      ? b.end.reason
+      : enabled
+        ? "Your move"
+        : playing
+          ? (b.turn === "w" ? "White" : "Black") + " to move"
+          : "Waiting";
+    const result =
+      b.end?.winner === "draw"
+        ? "Draw"
+        : (b.end?.winner === solo ? self : name) + " wins";
+    return (
+      <article
+        data-board={b.id}
+        data-plies={b.moves.length}
+        data-active={enabled}
+      >
+        <header>
+          <Clock b={b} c={opposite(solo)} solo={false} />
+          <button
+            disabled={!mine}
+            onClick={() => setMenu(menu ? "" : "actions")}
+            title={name + " · " + label}
+            aria-label={"Game actions " + name}
+          >
+            {name}
+            {mine ? " ⋮" : ""}
+          </button>
+          <Clock b={b} c={solo} solo />
+        </header>
+        <div className="surface">
+          <div
+            className="position"
+            role="group"
+            tabIndex={enabled ? 0 : -1}
+            aria-label={
+              name +
+              ", " +
+              label +
+              ", " +
+              (c === "w" ? "White" : "Black") +
+              " perspective"
+            }
+            onFocus={(e) => {
+              if (e.currentTarget.matches(":focus-visible")) focus(0);
+            }}
+            onBlur={() => focus(-1)}
+            onKeyDown={(e) => {
+              const d: Record<string, number> = {
+                ArrowLeft: -1,
+                ArrowRight: 1,
+                ArrowUp: -8,
+                ArrowDown: 8,
+              };
+              if (e.key in d)
+                focus(Math.max(0, Math.min(63, cursor + d[e.key])));
+              else if (["Enter", " "].includes(e.key)) click(sq);
+              else if (e.key === "Escape") select("");
+              else return;
+              e.preventDefault();
+            }}
+          >
+            <span className="sr" aria-live="polite">
+              {cursor >= 0
+                ? sq +
+                  " " +
+                  (g.get(sq)
+                    ? (g.get(sq)?.color === "w" ? "White " : "Black ") +
+                      {
+                        p: "pawn",
+                        r: "rook",
+                        b: "bishop",
+                        n: "knight",
+                        q: "queen",
+                        k: "king",
+                      }[g.get(sq)!.type]
+                    : "empty")
+                : label}
+            </span>
+            <Chessboard
+              options={{
+                id: "game-" + b.id,
+                position: b.fen,
+                boardOrientation: c === "w" ? "white" : "black",
+                showAnimations: false,
+                allowDrawingArrows: false,
+                showNotation: notation,
+                lightSquareStyle: { backgroundColor: "#dee7ef" },
+                darkSquareStyle: { backgroundColor: "#7899b0" },
+                squareStyles: styles,
+                allowDragging: enabled,
+                canDragPiece: ({ piece }) => piece.pieceType[0] === c,
+                onSquareClick: ({ square }) => click(square),
+                onPieceDrop: ({ sourceSquare, targetSquare }) =>
+                  !!targetSquare && attempt(sourceSquare, targetSquare),
+              }}
+            />
+          </div>
+          {!enabled && (
+            <div
+              className={
+                "shade " + (b.end ? "finished" : playing ? "" : "waiting")
+              }
+            >
+              {b.end && (
+                <div className="result">
+                  <strong>
+                    {["Timeout", "Checkmate", "Stalemate", "Resigned"].includes(
+                      b.end.reason,
+                    )
+                      ? b.end.reason
+                      : "Draw"}
+                  </strong>
+                  <small>{result}</small>
+                </div>
+              )}
+            </div>
+          )}
+          {mine && (
+            <>
+              {promo.length > 0 ? (
+                <div className="popover">
+                  {(["q", "r", "b", "n"] as const).map((p, i) => (
+                    <button
+                      key={p}
+                      onClick={() => attempt(promo[0], promo[1], p)}
+                    >
+                      {["Queen", "Rook", "Bishop", "Knight"][i]}
+                    </button>
+                  ))}
+                  <button onClick={() => promote([])}>Cancel</button>
+                </div>
+              ) : menu ? (
+                <div className="popover">
+                  {menu === "resign" ? (
+                    <button className="danger" onClick={() => action("resign")}>
+                      Confirm resignation
+                    </button>
+                  ) : (
+                    <>
+                      {!b.offer && (
+                        <button onClick={() => action("offer")}>
+                          Offer draw
+                        </button>
+                      )}
+                      {enabled && (
+                        <>
+                          <button onClick={() => action("claim")}>
+                            Claim draw
+                          </button>
+                          <button
+                            onClick={() => {
+                              setClaim(true);
+                              setMenu("");
+                            }}
+                          >
+                            Claim with move
+                          </button>
+                        </>
+                      )}
+                      <button
+                        className="danger"
+                        onClick={() => setMenu("resign")}
+                      >
+                        Resign
+                      </button>
+                    </>
+                  )}
+                  <button onClick={() => setMenu("")}>Cancel</button>
+                </div>
+              ) : b.offer === opposite(c) ? (
+                <div className="popover">
+                  Draw offered
+                  <button onClick={() => action("accept")}>Accept</button>
+                  <button onClick={() => action("decline")}>Decline</button>
+                </div>
+              ) : claim ? (
+                <button className="notice" onClick={() => setClaim(false)}>
+                  Select claim move · Cancel
+                </button>
+              ) : b.offer ? (
+                <small className="notice">Draw offered</small>
+              ) : null}
+            </>
+          )}
+        </div>
+      </article>
+    );
+  },
+  (a, b) =>
+    a.b === b.b &&
+    a.playing === b.playing &&
+    a.notation === b.notation &&
+    a.me === b.me &&
+    a.solo === b.solo &&
+    a.name === b.name &&
+    a.self === b.self,
+);
