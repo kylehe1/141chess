@@ -394,6 +394,20 @@ test("captures, annotations, drag hints, premoves and draw controls", async ({
     await square(a, "e4").click();
     await square(a, "d5").click();
     await expect(board(a, 1)).toHaveAttribute("data-premove", "e4d5");
+    // Annotate after queueing, then replace the premove: both must survive.
+    await square(a, "c6").click({ button: "right" });
+    await drag(a, "g1", "f3", "right");
+    await a.mouse.up({ button: "right" });
+    await expect(board(a, 1)).toHaveAttribute("data-premove", "e4d5");
+    await drag(a, "e4", "d5", "left");
+    await a.mouse.up();
+    await expect(board(a, 1)).toHaveAttribute("data-premove", "e4d5");
+    await expect(arrows).toHaveCount(1);
+    await expect(square(a, "c6").locator(":scope > div")).toHaveCSS(
+      "background-color",
+      "rgb(228, 84, 84)",
+    );
+    await expect(a.locator("header .notice")).toHaveCount(0);
     await shot(a, "premove");
     await square(b, "d7").click();
     await square(b, "d5").click();
@@ -419,6 +433,12 @@ test("captures, annotations, drag hints, premoves and draw controls", async ({
       ]);
       await click(p, "Cancel");
     }
+    const baselines = await a
+      .locator(".captures small")
+      .evaluateAll((els) =>
+        els.map((el) => Math.round(el.getBoundingClientRect().bottom)),
+      );
+    expect(new Set(baselines).size).toBe(1);
     await shot(a, "solo");
     await click(a, "Draw / Resign");
     await click(a, "Offer draw");
@@ -468,7 +488,7 @@ test("independent premoves and captures survive switching focused boards", async
         await el.locator('[data-square="' + sq + '"]').tap();
       await expect(el).toHaveAttribute("data-premove", "e4d5");
     }
-    await click(a, "Cancel premove");
+    await board(a, 2).locator('[data-square="h5"]').tap();
     await expect(board(a, 2)).not.toHaveAttribute("data-premove", "e4d5");
     for (const p of [b, c]) {
       for (const sq of ["d7", "d5"])
