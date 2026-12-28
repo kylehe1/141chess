@@ -394,19 +394,20 @@ test("captures, annotations, drag hints, premoves and draw controls", async ({
     await square(a, "e4").click();
     await square(a, "d5").click();
     await expect(board(a, 1)).toHaveAttribute("data-premove", "e4d5");
-    // Annotate after queueing, then replace the premove: both must survive.
+    // Drawing keeps the premove. One left click then wipes only the drawings.
     await square(a, "c6").click({ button: "right" });
     await drag(a, "g1", "f3", "right");
     await a.mouse.up({ button: "right" });
-    await expect(board(a, 1)).toHaveAttribute("data-premove", "e4d5");
-    await drag(a, "e4", "d5", "left");
-    await a.mouse.up();
-    await expect(board(a, 1)).toHaveAttribute("data-premove", "e4d5");
     await expect(arrows).toHaveCount(1);
-    await expect(square(a, "c6").locator(":scope > div")).toHaveCSS(
+    await expect(board(a, 1)).toHaveAttribute("data-premove", "e4d5");
+    await shot(a, "premove-arrow");
+    await square(a, "h5").click();
+    await expect(arrows).toHaveCount(0);
+    await expect(square(a, "c6").locator(":scope > div")).not.toHaveCSS(
       "background-color",
       "rgb(228, 84, 84)",
     );
+    await expect(board(a, 1)).toHaveAttribute("data-premove", "e4d5");
     await expect(a.locator("header .notice")).toHaveCount(0);
     await shot(a, "premove");
     await square(b, "d7").click();
@@ -508,6 +509,83 @@ test("independent premoves and captures survive switching focused boards", async
       await click(p, "Confirm resignation");
     }
     await expect(a.locator("nav .again")).toBeVisible();
+  } finally {
+    for (const p of [a, b, c]) await p.context().close();
+  }
+});
+
+test("chained premoves cost no time and closed tabs end only their games", async ({
+  browser,
+}) => {
+  const a = await open(browser, base, 0);
+  await click(a, "2");
+  await click(a, "Create Room");
+  await button(a, "Ready").waitFor();
+  const b = await open(browser, a.url(), 1);
+  await click(b, "Join Room");
+  await expect(a.locator(".player")).toHaveCount(2);
+  const c = await open(browser, a.url(), 2);
+  try {
+    await click(c, "Join Room");
+    for (const p of [a, b, c])
+      await expect(p.locator(".player")).toHaveCount(3);
+    await Promise.all([a, b, c].map((p) => click(p, "Ready")));
+    await expect(a.locator("[data-active=true]")).toHaveCount(2);
+    await move(a, 1, "e2e4");
+    const clock = latest(a).boards[0].w;
+    const square = (s: string) =>
+      board(a, 1)
+        .locator('[data-square="' + s + '"]')
+        .first();
+    // The premove answers at once, so move() would miss the single new ply.
+    const reply = async (...squares: string[]) => {
+      await expect(board(b, 1)).toHaveAttribute("data-active", "true");
+      for (const s of squares)
+        await b
+          .locator('[data-square="' + s + '"]')
+          .first()
+          .click();
+    };
+    // The same knight twice by click, then by drag, then an illegal move.
+    for (const s of ["g1", "f3", "f3", "g5"]) await square(s).click();
+    const from = (await square("g5").boundingBox())!,
+      to = (await square("f7").boundingBox())!;
+    await a.mouse.move(from.x + 20, from.y + 20);
+    await a.mouse.down();
+    await a.mouse.move(to.x + 20, to.y + 20, { steps: 10 });
+    await a.mouse.up();
+    // The drag library ignores clicks for 50ms after a drop.
+    await a.waitForTimeout(100);
+    for (const s of ["a1", "a5", "b2", "b3"]) await square(s).click();
+    await expect(board(a, 1)).toHaveAttribute(
+      "data-premove",
+      "g1f3,f3g5,g5f7,a1a5,b2b3",
+    );
+    await expect(square("f7").locator('[data-piece="wN"]')).toHaveCount(1);
+    await shot(a, "premove-chain");
+    await reply("a7", "a6");
+    await expect(board(a, 1)).toHaveAttribute("data-plies", "3");
+    await reply("a6", "a5");
+    await expect(board(a, 1)).toHaveAttribute("data-plies", "5");
+    await reply("h7", "h6");
+    await expect(board(a, 1)).toHaveAttribute("data-plies", "7");
+    expect(latest(a).boards[0].w).toBe(clock);
+    await reply("e8", "f7");
+    await expect(board(a, 1)).toHaveAttribute("data-active", "true");
+    await expect(board(a, 1)).not.toHaveAttribute("data-premove");
+    expect(latest(a).boards[0].moves).toEqual(
+      "e4 a6 Nf3 a5 Ng5 h6 Nxf7 Kxf7".split(" "),
+    );
+    await b.close();
+    await expect(board(a, 1)).toContainText("Abandoned", { timeout: 20000 });
+    await expect(board(a, 1)).toContainText("Delta wins");
+    await expect(board(a, 2)).toHaveAttribute("data-active", "true");
+    await a.close();
+    await expect(board(c, 2)).toContainText("Rookby wins", { timeout: 20000 });
+    await click(c, "Ready");
+    await expect(button(c, "Not Ready")).toBeVisible();
+    await expect(c.locator(".player")).toHaveCount(1);
+    expect(latest(c).host).toBe(0);
   } finally {
     for (const p of [a, b, c]) await p.context().close();
   }

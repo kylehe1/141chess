@@ -6,7 +6,7 @@ import {
   act,
   command,
   create,
-  deadline,
+  due,
   reset,
   settle,
   view,
@@ -154,14 +154,14 @@ wss.on("connection", (ws, req) => {
       return;
     }
     clearTimeout(timer);
-    const due = Math.min(...r.boards.filter((b) => !b.end).map(deadline));
-    if (isFinite(due))
-      timer = setTimeout(() => enqueue(), Math.max(1, due - t));
+    const next = due(r);
+    if (isFinite(next))
+      timer = setTimeout(() => enqueue(), Math.max(1, next - t));
     rev = r.rev;
     send({ state: view(r, me), t });
   }
   listeners.add(deliver);
-  async function processAction(a?: Cmd, disconnect = false) {
+  async function processAction(a?: Cmd, disconnect?: number) {
     await subscribed;
     if (a && ["create", "join", "resume"].includes(a.type)) {
       const k = prefix + "limit:" + ip + a.type;
@@ -241,7 +241,9 @@ wss.on("connection", (ws, req) => {
       }
       if (disconnect) {
         p.connection = "";
-        p.seen = t;
+        // 1001 is a closed or refreshed tab: leave 10 seconds to come back.
+        // Lost connections and locked phones keep the full allowance.
+        p.seen = disconnect === 1001 ? t - 20000 : t;
         p.ready = false;
         if (r.phase === "lobby") r.lobby++;
         return r;
@@ -271,7 +273,7 @@ wss.on("connection", (ws, req) => {
     if (a?.type === "sync") send({ sample: t, id: a.id });
   }
   let chain = Promise.resolve();
-  function enqueue(a?: Cmd, disconnect = false) {
+  function enqueue(a?: Cmd, disconnect?: number) {
     queued++;
     chain = chain
       .then(() => processAction(a, disconnect))
@@ -307,13 +309,13 @@ wss.on("connection", (ws, req) => {
     }
   }, 10000);
   ws.on("error", () => ws.terminate());
-  ws.on("close", () => {
+  ws.on("close", (reason) => {
     closed = true;
     listeners.delete(deliver);
     clearTimeout(timer);
     clearInterval(rate);
     clearInterval(beat);
-    enqueue(undefined, true);
+    enqueue(undefined, reason);
   });
 });
 export default server;

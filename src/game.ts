@@ -1,4 +1,4 @@
-import { Chess, DEFAULT_POSITION, type Color } from "chess.js";
+import { Chess, DEFAULT_POSITION, type Color, type Square } from "chess.js";
 import { z } from "zod";
 export const settings = z.object({
   capacity: z.int().min(1).max(8),
@@ -57,6 +57,7 @@ export const command = z.object({
   from: square.optional(),
   to: square.optional(),
   promotion: z.enum(["q", "r", "b", "n"]).optional(),
+  premove: z.boolean().optional(),
 });
 export type Cmd = z.infer<typeof command>;
 export type Player = {
@@ -170,6 +171,39 @@ export function replay(b: Board, n = b.moves.length) {
   for (const san of b.moves.slice(0, n)) g.move(san);
   return g;
 }
+export type Premove = {
+  from: string;
+  to: string;
+  promotion?: Cmd["promotion"];
+  at: number;
+};
+// Where the pieces would stand if every queued premove were played. Display only.
+export function preview(fen: string, queue: Premove[]) {
+  const g = new Chess(fen);
+  for (const m of queue) {
+    const from = m.from as Square,
+      to = m.to as Square,
+      piece = g.get(from);
+    if (!piece) break;
+    g.remove(from);
+    if (piece.type === "k" && from[0] === "e" && "cg".includes(to[0])) {
+      const corner = ((to[0] === "g" ? "h" : "a") + from[1]) as Square,
+        inside = ((to[0] === "g" ? "f" : "d") + from[1]) as Square,
+        rook = g.get(corner);
+      if (
+        from[1] === to[1] &&
+        rook?.type === "r" &&
+        rook.color === piece.color &&
+        !g.get(inside)
+      ) {
+        g.remove(corner);
+        g.put(rook, inside);
+      }
+    }
+    g.put({ type: m.promotion ?? piece.type, color: piece.color }, to);
+  }
+  return g;
+}
 export function canMate(g: Chess, c: Color) {
   const pieces = g
     .board()
@@ -189,9 +223,22 @@ export function canMate(g: Chess, c: Color) {
   return true;
 }
 export const deadline = (b: Board) => b.since + b[b.turn];
+// A player unseen for this long forfeits every game they are still playing.
+export const ABSENT = 30000;
+export const due = (r: Room) =>
+  Math.min(
+    ...r.boards
+      .filter((b) => !b.end)
+      .flatMap((b) => [
+        deadline(b),
+        ...[r.players[0], r.players[b.seat]]
+          .filter((p) => !p.connection)
+          .map((p) => p.seen + ABSENT),
+      ]),
+  );
 export function settle(r: Room, t: number) {
   for (const p of r.players)
-    if (p.connection && t - p.seen >= 30000) {
+    if (p.connection && t - p.seen >= ABSENT) {
       p.connection = "";
       p.ready = false;
       if (r.phase === "lobby") r.lobby++;
@@ -201,8 +248,22 @@ export function settle(r: Room, t: number) {
     const next = r.players.findIndex((p) => p.connection);
     if (next >= 0) r.host = next;
   }
-  for (const b of r.boards)
-    if (!b.end && t >= deadline(b)) {
+  for (const b of r.boards) {
+    if (b.end) continue;
+    // If both players are gone, the one who left first loses.
+    const solo = r.players[0],
+      rival = r.players[b.seat];
+    const soloLeft = solo.seen <= rival.seen;
+    const at = (soloLeft ? solo : rival).seen + ABSENT;
+    if (t >= at && at < deadline(b)) {
+      b[b.turn] -= Math.max(0, at - b.since);
+      b.end = {
+        at,
+        reason: "Abandoned",
+        winner: soloLeft ? opposite(r.color) : r.color,
+      };
+      delete b.offer;
+    } else if (t >= deadline(b)) {
       const other = opposite(b.turn);
       b.end = {
         at: deadline(b),
@@ -211,6 +272,7 @@ export function settle(r: Room, t: number) {
       };
       b[b.turn] = 0;
     }
+  }
   if (r.phase === "playing" && r.boards.every((b) => b.end))
     r.phase = "results";
 }
@@ -242,6 +304,10 @@ export function act(r: Room, i: number, a: Cmd, t: number) {
     r.boards = [];
     r.start = 0;
     r.round = crypto.randomUUID();
+    // Empty seats of players who left would block the next start.
+    const host = r.players[r.host];
+    r.players = r.players.filter((x) => x.connection || t - x.seen < ABSENT);
+    r.host = Math.max(0, r.players.indexOf(host));
     configure(r, r.settings);
     if (a.value) {
       r.rematchOf = a.round;
@@ -355,7 +421,10 @@ export function act(r: Room, i: number, a: Cmd, t: number) {
     finish("Claimed draw", "draw");
     return;
   }
-  b[c] += r.settings.inc * 1000 - (t - b.since);
+  // shortcut: the client reports premoves, so forgive at most one second of
+  // travel time. Store premoves on the server if players cannot be trusted.
+  const spent = Math.max(0, t - b.since - (a.premove ? 1000 : 0));
+  b[c] += r.settings.inc * 1000 - spent;
   b.since = t;
   b.last = [a.from!, a.to!];
   b.turn = g.turn();

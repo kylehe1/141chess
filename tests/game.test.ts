@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { create, act, settle, defaults, type Cmd } from "../src/game.js";
 function match() {
-  const p = { key: "1", name: "A", connection: "a", seen: 0, ready: true };
+  const p = { key: "1", name: "A", connection: "a", seen: 1e9, ready: true };
   const r = create("ABCDEF", p, { ...defaults, inc: 2 });
   r.players.push({ ...p, ready: true }, { ...p, ready: true });
   act(
@@ -38,7 +38,7 @@ test("independent 5+2 deadlines", () => {
   assert.equal(r.phase, "results");
 });
 import { Chess } from "chess.js";
-import { canMate, view } from "../src/game.js";
+import { canMate, due, preview, view } from "../src/game.js";
 function position(fen?: string) {
   const r = match(),
     b = r.boards[0];
@@ -137,10 +137,7 @@ test("rematch ignores old deadline, rejects stale round, hides other games", () 
 });
 test("administrative transfer cannot take over the solo pieces", () => {
   const r = match();
-  r.players[0].connection = "";
-  r.players[1].seen = r.players[2].seen = 60000;
-  settle(r, 60001);
-  assert.equal(r.host, 1);
+  r.host = 1;
   assert.throws(() =>
     act(
       r,
@@ -157,6 +154,11 @@ test("administrative transfer cannot take over the solo pieces", () => {
     ),
   );
   assert.equal(r.boards[0].moves.length, 0);
+  r.host = 0;
+  r.players[0].connection = "";
+  r.players[0].seen = 0;
+  settle(r, 60001);
+  assert.equal(r.host, 1);
 });
 test("draw offers are per board and expire on decline or recipient move", () => {
   const r = match();
@@ -194,4 +196,116 @@ test("simultaneous rematch clicks count once in the next lobby", () => {
   assert.equal(r.phase, "playing");
   assert.equal(r.start, 400003);
   assert.throws(() => act(r, 2, ready, 400004));
+});
+
+test("leaving forfeits only the games that player is in", () => {
+  const r = match(),
+    [a, b] = r.boards;
+  const leave = (i: number, seen: number) =>
+    Object.assign(r.players[i], { connection: "", seen });
+  leave(1, 5000);
+  assert.equal(due(r), 35000);
+  settle(r, 34999);
+  assert.ok(!a.end);
+  settle(r, 35000);
+  assert.deepEqual(a.end, { at: 35000, reason: "Abandoned", winner: "w" });
+  assert.ok(!b.end);
+  leave(0, 40000);
+  settle(r, 90000);
+  assert.deepEqual(b.end, { at: 70000, reason: "Abandoned", winner: "b" });
+  assert.equal(r.phase, "results");
+  act(
+    r,
+    2,
+    { type: "reset", value: true, round: r.round, lobby: r.lobby } as Cmd,
+    90000,
+  );
+  assert.equal(r.players.length, 1);
+  assert.equal(r.host, 0);
+  assert.equal(r.players[0].ready, true);
+});
+test("a flag before the forfeit still counts as a timeout", () => {
+  const r = match();
+  Object.assign(r.players[0], { connection: "", seen: 280000 });
+  settle(r, 400000);
+  assert.ok(r.boards.every((b) => b.end?.reason === "Timeout"));
+});
+test("premoves cost no time but cannot hide a long think", () => {
+  for (const [t, left] of [
+    [300, 302000],
+    [5000, 298000],
+  ]) {
+    const r = match();
+    act(
+      r,
+      0,
+      {
+        type: "move",
+        premove: true,
+        round: r.round,
+        board: "1",
+        version: 0,
+        from: "e2",
+        to: "e4",
+      } as Cmd,
+      t,
+    );
+    assert.equal(r.boards[0].w, left);
+  }
+});
+test("premove preview chains one piece, castles, promotes and never throws", () => {
+  const at = 1;
+  const twice = preview(new Chess().fen(), [
+    { from: "g1", to: "f3", at },
+    { from: "f3", to: "g5", at: 3 },
+  ]);
+  assert.equal(twice.get("g5")?.type, "n");
+  assert.ok(!twice.get("g1") && !twice.get("f3"));
+  const castle = preview("4k3/P7/8/8/8/8/8/4K2R b K - 0 1", [
+    { from: "e1", to: "g1", at },
+    { from: "a7", to: "a8", promotion: "q", at: 3 },
+  ]);
+  assert.equal(castle.fen().split(" ")[0], "Q3k3/8/8/8/8/8/8/5RK1");
+  const squares = [..."abcdefgh"].flatMap((f) =>
+    [..."12345678"].map((n) => f + n),
+  );
+  let seed = 7;
+  const pick = <T>(list: T[]) =>
+    list[(seed = (seed * 48271) % 2147483647) % list.length];
+  for (let game = 0; game < 60; game++) {
+    const g = new Chess();
+    for (let i = 0; i < 40 && !g.isGameOver(); i++) {
+      g.move(pick(g.moves()));
+      const mine = g.turn() === "w" ? "b" : "w";
+      const queue = [];
+      for (let n = 0; n < 4; n++) {
+        const now = preview(g.fen(), queue);
+        const from = pick(
+          squares.filter((s) => now.get(s as "a1")?.color === mine),
+        );
+        const to = pick(
+          squares.filter((s) => {
+            const p = now.get(s as "a1");
+            return s !== from && !(p?.type === "k" && p.color === mine);
+          }),
+        );
+        // The board always asks for a piece before a pawn reaches the last rank.
+        const promotes =
+          now.get(from as "a1")?.type === "p" &&
+          to[1] === (mine === "w" ? "8" : "1");
+        queue.push({
+          from,
+          to,
+          promotion: promotes ? ("q" as const) : undefined,
+          at: n,
+        });
+        const fields = preview(g.fen(), queue).fen().split(" ");
+        fields[1] = mine;
+        fields[3] = "-";
+        new Chess(fields.join(" "), { skipValidation: true }).moves({
+          verbose: true,
+        });
+      }
+    }
+  }
 });
