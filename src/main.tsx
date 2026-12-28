@@ -22,6 +22,7 @@ import {
 import { Game, layout, sample } from "./Board";
 import { Results } from "./results";
 import "./style.css";
+let pendingLobby: number | undefined;
 let lastPacket = performance.now(),
   probe = "",
   sentAt = 0,
@@ -44,6 +45,10 @@ function send(type: Cmd["type"], args: Partial<Cmd> = {}) {
     return;
   }
   const id = crypto.randomUUID();
+  if (state && ["swap", "remove", "edit"].includes(type)) {
+    pendingLobby = state.lobby;
+    render();
+  }
   if (type === "sync") {
     probe = id;
     sentAt = performance.now();
@@ -92,6 +97,7 @@ async function connect() {
         error = m.exit === "Enter your name to join" ? "" : m.exit;
       }
       if (m.error) {
+        pendingLobby = undefined;
         error = m.error;
         render();
         return;
@@ -102,6 +108,7 @@ async function connect() {
           setTimeout(() => send("sync"), 100);
         sample(m.t + latency);
         const next: View = m.state;
+        if (next.lobby !== pendingLobby) pendingLobby = undefined;
         if (state?.round === next.round)
           for (const [i, b] of next.boards.entries()) {
             const old = state.boards.find((x) => x.id === b.id);
@@ -115,6 +122,7 @@ async function connect() {
       render();
     };
     socket.onclose = (e) => {
+      pendingLobby = undefined;
       online = false;
       render();
       if (e.code !== 4000)
@@ -687,7 +695,7 @@ function Room({ r }: { r: View }) {
             </div>
           ))}
           <button
-            disabled={!online}
+            disabled={!online || pendingLobby !== undefined}
             className={me.ready ? "neutral" : "green"}
             onClick={() => send("ready", { value: !me.ready })}
           >

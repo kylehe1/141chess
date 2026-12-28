@@ -249,11 +249,15 @@ test("host swap, drag, renewal and promotion recovery at maximum time", async ({
     await click(b, "Join Room");
     await expect(a.locator(".player")).toHaveCount(2);
     await click(a, "Ready");
+    await expect(a.locator(".yes")).toHaveCount(1);
+    await expect(b.locator(".yes")).toHaveCount(1);
     await click(a, "Settings");
     await click(a, "Make solo");
     await expect(a.locator(".no")).toHaveCount(2);
     await expect.poll(() => latest(b).me).toEqual(0);
     expect(latest(b).host).toEqual(1);
+    await expect.poll(() => latest(a).me).toEqual(1);
+    await expect.poll(() => latest(a).lobby).toEqual(latest(b).lobby);
     await Promise.all([a, b].map((p) => click(p, "Ready")));
     await expect(board(b, 1)).toHaveAttribute("data-active", "true");
     const sq = (s: string) =>
