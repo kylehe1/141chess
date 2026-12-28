@@ -202,7 +202,9 @@ for (const n of [1, 5, 8])
           await click(p, "Confirm resignation");
         }
       }
-      await expect(a.locator(".results")).toBeVisible({ timeout: 45000 });
+      await expect(a.locator("nav .again")).toBeVisible({ timeout: 45000 });
+      await expect(a.locator(".results")).toHaveCount(0);
+      await expect(a.locator(".finished")).toHaveCount(n);
       expect(latest(a).tally).toEqual(
         n === 5
           ? { wins: 2, losses: 2, draws: 1, active: 0 }
@@ -212,6 +214,8 @@ for (const n of [1, 5, 8])
         expect(latest(a).boards[2].end?.reason).toBe("Timeout");
         await shot(a, "results");
       }
+      await click(a, "Settings");
+      await click(a, "Match details & PGN");
       const download = a.waitForEvent("download");
       await click(a, "Download PGN");
       const file = readFileSync(await (await download).path(), "utf8");
@@ -226,10 +230,15 @@ for (const n of [1, 5, 8])
       await click(a, "Next");
       await click(a, "Previous");
       await click(a, "Results");
-      await click(a, "Rematch");
-      for (const p of all) await expect(p.locator(".no")).toHaveCount(n + 1);
+      await click(a, "Close");
+      await click(a, "Ready");
+      for (const p of all) {
+        await expect(p.locator(".no")).toHaveCount(n);
+        await expect(p.locator(".yes")).toHaveCount(1);
+      }
+      await expect(button(a, "Not Ready")).toBeVisible();
       expect(latest(a).round).not.toBe(round.round);
-      await Promise.all(all.map((p) => click(p, "Ready")));
+      await Promise.all(all.slice(1).map((p) => click(p, "Ready")));
       await expect(a.locator("[data-active=true]")).toHaveCount(n);
     } finally {
       for (const p of all) await p.context().close();
@@ -300,9 +309,186 @@ test("host swap, drag, renewal and promotion recovery at maximum time", async ({
     await click(b, "Game actions Delta");
     await click(b, "Resign");
     await click(b, "Confirm resignation");
+    await expect(a.locator("nav .again")).toBeVisible();
+    await click(a, "Settings");
     await click(a, "Leave room");
     await expect(a.getByPlaceholder("Your name")).toBeVisible();
   } finally {
     for (const p of [a, b]) await p.context().close();
+  }
+});
+
+test("captures, annotations, drag hints, premoves and draw controls", async ({
+  browser,
+}) => {
+  const a = await open(browser, base, 0);
+  await a.setViewportSize({ width: 1470, height: 755 });
+  await click(a, "Create Room");
+  await button(a, "Ready").waitFor();
+  const b = await open(browser, a.url(), 1);
+  try {
+    await click(b, "Join Room");
+    await expect(a.locator(".player")).toHaveCount(2);
+    await Promise.all([a, b].map((p) => click(p, "Ready")));
+    await expect(board(a, 1)).toHaveAttribute("data-active", "true");
+    const square = (p: Page, s: string) =>
+      board(p, 1)
+        .locator('[data-square="' + s + '"]')
+        .first();
+    const at = async (p: Page, s: string) => {
+      const box = (await square(p, s).boundingBox())!;
+      return [box.x + box.width / 2, box.y + box.height / 2] as const;
+    };
+    const drag = async (
+      p: Page,
+      from: string,
+      to: string,
+      button: "left" | "right",
+    ) => {
+      await p.mouse.move(...(await at(p, from)));
+      await p.mouse.down({ button });
+      await p.mouse.move(...(await at(p, to)), { steps: 12 });
+    };
+    const dot = (s: string) =>
+      square(a, s)
+        .locator(":scope > div")
+        .evaluate((el) => getComputedStyle(el).backgroundImage);
+    await square(a, "e2").click();
+    await expect.poll(() => dot("e4")).toContain("radial-gradient");
+    await drag(a, "g1", "f3", "left");
+    await expect.poll(() => dot("f3")).toContain("radial-gradient");
+    expect(await dot("e4")).toEqual("none");
+    await a.mouse.move(...(await at(a, "g1")));
+    await a.mouse.up();
+    const browserMenu = a.evaluate(
+      () =>
+        new Promise((done) =>
+          window.addEventListener(
+            "contextmenu",
+            (e) => done(!e.defaultPrevented),
+            { once: true },
+          ),
+        ),
+    );
+    await square(a, "d4").click({ button: "right" });
+    await expect(square(a, "d4").locator(":scope > div")).toHaveCSS(
+      "background-color",
+      "rgb(228, 84, 84)",
+    );
+    expect(await browserMenu).toBe(false);
+    await drag(a, "f3", "e5", "right");
+    await a.mouse.up({ button: "right" });
+    const arrows = a.locator('path[stroke="#ffaa00"]');
+    await expect(arrows).toHaveCount(1);
+    await expect(b.locator('path[stroke="#ffaa00"]')).toHaveCount(0);
+    await shot(a, "annotations");
+    await square(a, "d4").click({ button: "right" });
+    await expect(square(a, "d4").locator(":scope > div")).not.toHaveCSS(
+      "background-color",
+      "rgb(228, 84, 84)",
+    );
+    await square(a, "a3").click();
+    await expect(arrows).toHaveCount(0);
+    await move(a, 1, "e2e4");
+    // The capture is impossible until black has played d5.
+    await square(a, "e4").click();
+    await square(a, "d5").click();
+    await expect(board(a, 1)).toHaveAttribute("data-premove", "e4d5");
+    await shot(a, "premove");
+    await square(b, "d7").click();
+    await square(b, "d5").click();
+    for (const p of [a, b])
+      await expect(board(p, 1)).toHaveAttribute("data-plies", "3");
+    await expect(a.getByLabel("Your captures")).toContainText("♟");
+    await expect(b.getByLabel("Their captures")).toContainText("♟");
+    await drag(a, "b1", "b5", "left");
+    await a.mouse.up();
+    await expect(board(a, 1)).toHaveAttribute("data-premove", "b1b5");
+    await move(b, 1, "d8d5");
+    await expect(board(a, 1)).not.toHaveAttribute("data-premove", "b1b5");
+    await expect(board(a, 1)).toHaveAttribute("data-plies", "4");
+    await expect(a.getByLabel("Their captures")).toContainText("♙");
+    await expect(b.getByLabel("Your captures")).toContainText("♙");
+    for (const p of [a, b]) {
+      await expect(p.locator(".captures")).toBeInViewport({ ratio: 1 });
+      await click(p, "Draw / Resign");
+      await expect(p.locator(".popover button")).toHaveText([
+        "Offer draw",
+        "Resign",
+        "Cancel",
+      ]);
+      await click(p, "Cancel");
+    }
+    await shot(a, "solo");
+    await click(a, "Draw / Resign");
+    await click(a, "Offer draw");
+    await expect(board(b, 1).locator(".draw-offer")).toContainText(
+      "Draw offered",
+    );
+    await shot(b, "draw-offer");
+    await click(b, "Decline");
+    await expect(a.locator(".notice")).toHaveCount(0);
+    await click(b, "Draw / Resign");
+    await click(b, "Offer draw");
+    await click(a, "Accept");
+    await expect(a.locator(".finished")).toContainText("Draw");
+    await shot(a, "finished");
+    await click(b, "Ready");
+    await expect(button(b, "Not Ready")).toBeVisible();
+    await click(a, "Ready");
+    await expect(board(a, 1)).toHaveAttribute("data-plies", "0");
+    await expect(a.getByLabel("Your captures")).toHaveText("You —");
+  } finally {
+    for (const p of [a, b]) await p.context().close();
+  }
+});
+
+test("independent premoves and captures survive switching focused boards", async ({
+  browser,
+}) => {
+  const a = await open(browser, base, 0, true);
+  await click(a, "2");
+  await click(a, "Create Room");
+  await button(a, "Ready").waitFor();
+  const b = await open(browser, a.url(), 1);
+  await click(b, "Join Room");
+  await expect(a.locator(".player")).toHaveCount(2);
+  const c = await open(browser, a.url(), 2);
+  try {
+    await click(c, "Join Room");
+    for (const p of [a, b, c])
+      await expect(p.locator(".player")).toHaveCount(3);
+    await Promise.all([a, b, c].map((p) => click(p, "Ready")));
+    await expect(a.locator("[data-active=true]")).toHaveCount(2);
+    for (const i of [1, 2]) {
+      await click(a, String(i));
+      await move(a, i, "e2e4", true);
+      const el = board(a, i);
+      for (const sq of ["e4", "d5"])
+        await el.locator('[data-square="' + sq + '"]').tap();
+      await expect(el).toHaveAttribute("data-premove", "e4d5");
+    }
+    await click(a, "Cancel premove");
+    await expect(board(a, 2)).not.toHaveAttribute("data-premove", "e4d5");
+    for (const p of [b, c]) {
+      for (const sq of ["d7", "d5"])
+        await p.locator('[data-square="' + sq + '"]').click();
+    }
+    await expect(board(b, 1)).toHaveAttribute("data-plies", "3");
+    await click(a, "All");
+    await expect(board(a, 1).getByLabel("Your captures")).toContainText("♟");
+    await expect(board(a, 2).getByLabel("Your captures")).toHaveText("You —");
+    await expect(board(a, 2)).toHaveAttribute("data-active", "true");
+    await a.setViewportSize({ width: 1366, height: 768 });
+    await expect(a.locator(".switch")).toHaveCount(0);
+    await shot(a, "pair");
+    for (const p of [b, c]) {
+      await click(p, "Draw / Resign");
+      await click(p, "Resign");
+      await click(p, "Confirm resignation");
+    }
+    await expect(a.locator("nav .again")).toBeVisible();
+  } finally {
+    for (const p of [a, b, c]) await p.context().close();
   }
 });

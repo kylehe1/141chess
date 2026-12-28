@@ -1,4 +1,4 @@
-# Chess 1vX delivery
+# 141chess delivery
 
 - [x] Inspect brief 1–21, images, repository, credentials and hosting
 - [x] 1–4 Landing, remembered name, settings, invites, 2-client synchronized slice, early preview

@@ -170,3 +170,28 @@ test("draw offers are per board and expire on decline or recipient move", () => 
   act(r, 0, { ...cmd, type: "move", from: "e2", to: "e4" }, 200);
   assert.ok(!r.boards[0].offer);
 });
+test("simultaneous rematch clicks count once in the next lobby", () => {
+  const r = match();
+  settle(r, 400000);
+  r.players.forEach((p) => {
+    p.connection = "here";
+    p.seen = 400000;
+  });
+  const ready = {
+    type: "reset",
+    value: true,
+    lobby: r.lobby,
+    round: r.round,
+  } as Cmd;
+  act(r, 1, ready, 400001);
+  assert.deepEqual(
+    r.players.map((p) => p.ready),
+    [false, true, false],
+  );
+  act(r, 0, ready, 400002);
+  assert.equal(r.phase, "lobby");
+  act(r, 2, ready, 400003);
+  assert.equal(r.phase, "playing");
+  assert.equal(r.start, 400003);
+  assert.throws(() => act(r, 2, ready, 400004));
+});

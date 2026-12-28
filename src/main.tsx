@@ -14,12 +14,11 @@ import {
   board,
   defaults,
   opposite,
-  replay,
   type Settings,
   type View,
   type Cmd,
 } from "./game";
-import { Game, layout, sample } from "./Board";
+import { Game, layout, sample, Captures } from "./Board";
 import { Results } from "./results";
 import "./style.css";
 let pendingLobby: number | undefined;
@@ -304,7 +303,9 @@ function Landing() {
       <div className="home">
         <h1>
           <ChessKnight size={40} strokeWidth={2.4} />
-          Chess <em>1vX</em>
+          <span>
+            141<em>chess</em>
+          </span>
         </h1>
         <p>Play up to eight friends at once.</p>
         <section className="panel">
@@ -363,6 +364,7 @@ function Landing() {
   );
 }
 function SettingsPanel({
+  review,
   r,
   close,
   notation,
@@ -370,6 +372,7 @@ function SettingsPanel({
 }: {
   r: View;
   close: () => void;
+  review: () => void;
   notation: boolean;
   change: (n: boolean) => void;
 }) {
@@ -450,7 +453,12 @@ function SettingsPanel({
             </button>
           </>
         )}
-        {waiting && (
+        {r.phase === "results" && (
+          <button className="primary" onClick={review}>
+            Match details & PGN
+          </button>
+        )}
+        {r.phase !== "playing" && (
           <button
             className="danger primary"
             onClick={() => {
@@ -471,6 +479,7 @@ function Room({ r }: { r: View }) {
     [notation, change] = useState(localStorage.coords === "1"),
     [muted, mute] = useState(localStorage.muted === "1"),
     [copied, copy] = useState(false);
+  const [review, setReview] = useState(false);
   const [focused, focus] = useState(""),
     [watch, spectate] = useState(false);
   useEffect(() => {
@@ -497,6 +506,9 @@ function Room({ r }: { r: View }) {
     : focused && boards.some((b) => b.id === focused)
       ? boards.filter((b) => b.id === focused)
       : boards;
+  const detail = opponent || (boards.length === 1 && !!r.players[1]);
+  const single = detail ? visible[0] : undefined;
+  const done = r.phase === "results";
   const mine = r.me ? opposite(r.color) : r.color;
   const need = boards.filter(
     (b) => !b.end && b.turn === mine && (!r.me || b.seat === r.me),
@@ -505,15 +517,10 @@ function Room({ r }: { r: View }) {
   const { size, cols, gap } = layout(
     visible.length,
     w - 12,
-    h - 56 - (opponent ? 106 : 0) - (nav ? 40 : 0),
+    h - 56 - (detail ? 106 : 0) - (nav ? 40 : 0),
+    !detail,
   );
   const s = r.tally;
-  const captures = own
-    ? replay(own)
-        .history({ verbose: true })
-        .map((m) => (m.captured ? "♟♞♝♜♛"["pnbrq".indexOf(m.captured)] : ""))
-        .join("")
-    : "";
   const copyLink = async () => {
     try {
       await navigator.clipboard.writeText(location.href);
@@ -551,8 +558,20 @@ function Room({ r }: { r: View }) {
             <span className="score">
               {s.wins}W {s.draws}D {s.losses}L
             </span>
-            <small>{s.active} active</small>
-            <b className="accent">{need.length} to move</b>
+            {done ? (
+              <button
+                className="green again"
+                disabled={!online}
+                onClick={() => send("reset", { value: true })}
+              >
+                Ready
+              </button>
+            ) : (
+              <>
+                <small>{s.active} active</small>
+                <b className="accent">{need.length} to move</b>
+              </>
+            )}
           </>
         )}
         <div className="tools">
@@ -606,7 +625,7 @@ function Room({ r }: { r: View }) {
             gap,
           }}
         >
-          {visible.map((b) => (
+          {(opponent ? visible : boards).map((b) => (
             <Game
               key={b.id}
               b={b}
@@ -615,21 +634,24 @@ function Room({ r }: { r: View }) {
               self={solo.name}
               me={r.me}
               playing={!waiting && online}
+              hidden={!visible.includes(b)}
+              compact={!detail}
               notation={notation}
               send={send}
             />
           ))}
         </div>
-        {opponent && own && (
+        {single && (
           <section className="history" style={{ width: Math.max(280, size) }}>
             <div className="row">
               <b>
-                {solo.name} {solo.online ? "●" : "Offline"} vs {me.name}
+                {solo.name} {solo.online ? "●" : "Offline"} vs{" "}
+                {r.players[single.seat].name}
               </b>
               <strong className="accent">
                 {waiting
                   ? "Waiting"
-                  : own.end?.reason ||
+                  : single.end?.reason ||
                     (need.length ? "Your move" : "Their move")}
               </strong>
             </div>
@@ -639,13 +661,13 @@ function Room({ r }: { r: View }) {
                 if (el) el.scrollLeft = el.scrollWidth;
               }}
             >
-              {own.moves
+              {single.moves
                 .map((m, i) => (i % 2 ? "" : 1 + i / 2 + ". ") + m)
                 .join(" ") || "No moves yet"}
             </div>
             <div className="row">
-              <span>Captured {captures || "—"}</span>
-              {own.end ? (
+              <Captures b={single} color={mine} />
+              {done ? null : single.end ? (
                 <button onClick={() => spectate(true)}>Watch games</button>
               ) : (
                 !waiting && (
@@ -703,9 +725,14 @@ function Room({ r }: { r: View }) {
           </button>
         </section>
       )}
+      {review && done && <Results r={r} close={() => setReview(false)} />}
       {settings && (
         <SettingsPanel
           r={r}
+          review={() => {
+            show(false);
+            setReview(true);
+          }}
           close={() => show(false)}
           notation={notation}
           change={change}
@@ -717,13 +744,7 @@ function Room({ r }: { r: View }) {
 function App() {
   return (
     <>
-      {!state ? (
-        <Landing />
-      ) : state.phase === "results" ? (
-        <Results r={state} send={send} />
-      ) : (
-        <Room key={state.round} r={state} />
-      )}
+      {!state ? <Landing /> : <Room key={state.round} r={state} />}
       {(!online || error) && (
         <button
           role="alert"
