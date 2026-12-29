@@ -2,9 +2,10 @@ import { Chess, DEFAULT_POSITION, type Color, type Square } from "chess.js";
 import { z } from "zod";
 // Nine opponents fill the three-by-three grid.
 export const SEATS = 9;
+const seconds = z.int().min(10).max(7200);
 export const settings = z.object({
-  solo: z.int().min(10).max(7200),
-  other: z.int().min(10).max(7200),
+  solo: seconds,
+  other: seconds,
   inc: z.int().min(0).max(120),
   color: z.enum(["w", "b", "random"]),
 });
@@ -32,6 +33,7 @@ export const command = z.object({
     "remove",
     "swap",
     "edit",
+    "time",
     "leave",
     "move",
     "resign",
@@ -52,6 +54,7 @@ export const command = z.object({
   settings: settings.optional(),
   value: z.boolean().optional(),
   seat: z.int().optional(),
+  time: seconds.optional(),
   board: z.string().optional(),
   version: z.int().optional(),
   from: square.optional(),
@@ -66,6 +69,8 @@ export type Player = {
   connection: string;
   seen: number;
   ready: boolean;
+  // Seconds on this player's clock as an opponent, if not the room's time.
+  time?: number;
 };
 export type Board = {
   id: string;
@@ -99,8 +104,15 @@ export type Room = {
 export type View = Omit<Room, "players" | "requests"> & {
   tally: { wins: number; draws: number; losses: number; active: number };
   me: number;
-  players: { name: string; ready: boolean; online: boolean }[];
+  players: { name: string; ready: boolean; online: boolean; time?: number }[];
 };
+export const timing = (
+  r: { settings: Settings; players: { time?: number }[] },
+  seat: number,
+): Settings => ({
+  ...r.settings,
+  other: r.players[seat]?.time ?? r.settings.other,
+});
 export const opposite = (c: Color) => (c === "w" ? "b" : "w");
 export function board(seat: number, s: Settings, c: Color, start = 0): Board {
   return {
@@ -151,6 +163,7 @@ export function view(r: Room, me: number): View {
     players: players.map((p) => ({
       name: p.name,
       ready: p.ready,
+      time: p.time,
       online: !!p.connection,
     })),
     me,
@@ -345,13 +358,18 @@ export function act(r: Room, i: number, a: Cmd, t: number) {
         r.phase = "playing";
         r.boards = r.players
           .slice(1)
-          .map((_, j) => board(j + 1, r.settings, r.color, t));
+          .map((_, j) => board(j + 1, timing(r, j + 1), r.color, t));
       }
       return;
     }
     requireThat(i === r.host, "Host only");
     if (a.type === "edit" && a.settings) {
       configure(r, a.settings);
+      return;
+    }
+    if (a.type === "time" && a.seat && r.players[a.seat]) {
+      r.players[a.seat].time = a.time;
+      reset(r);
       return;
     }
     if (a.type === "swap" && a.seat && r.players[a.seat]) {

@@ -881,3 +881,58 @@ test("arrow keys browse earlier moves until a live move arrives", async ({
     for (const p of [a, b, c]) await p.context().close();
   }
 });
+
+test("the host gives opponents their own times", async ({ browser }) => {
+  const a = await open(browser, base, 0);
+  await click(a, "Create Room");
+  await button(a, "Ready").waitFor();
+  const b = await open(browser, a.url(), 1);
+  await click(b, "Join Room");
+  await expect(a.locator(".player")).toHaveCount(2);
+  const c = await open(browser, a.url(), 2);
+  try {
+    await click(c, "Join Room");
+    await expect(a.locator(".player")).toHaveCount(3);
+    const clock = (p: Page, n: number, who: string) =>
+      board(p, n).getByRole("timer", { name: who + " clock" });
+    await click(b, "Ready");
+    await expect(a.locator(".yes")).toHaveCount(1);
+    await click(a, "Settings");
+    await a.getByLabel("Time for Orion").selectOption("180");
+    // Everyone sees the new time and has to press Ready again.
+    for (const p of [a, b, c]) {
+      await expect(clock(p, 1, "Opponent")).toHaveText("3:00.0");
+      await expect(clock(p, 1, "Solo")).toHaveText("5:00.0");
+      await expect(clock(p, 2, "Opponent")).toHaveText("5:00.0");
+      await expect(p.locator(".yes")).toHaveCount(0);
+    }
+    await a.getByLabel("Time for Rookby").selectOption("custom");
+    await a.getByLabel("Seconds for Rookby").fill("95");
+    await a.getByLabel("Seconds for Rookby").press("Enter");
+    await expect(clock(c, 2, "Opponent")).toHaveText("1:35.0");
+    await expect(a.getByLabel("Seconds for Rookby")).toHaveValue("95");
+    await shot(a, "times");
+    await a.setViewportSize({ width: 390, height: 844 });
+    await shot(a, "times-phone");
+    expect(
+      await a
+        .locator(".settings")
+        .evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBe(true);
+    await a.setViewportSize({ width: 1366, height: 768 });
+    // Saving the room settings keeps the individual times.
+    await click(a, "Save settings");
+    await click(b, "Settings");
+    await expect(b.locator(".member").nth(1)).toContainText("3 min");
+    await expect(b.locator(".settings select")).toHaveCount(0);
+    await click(b, "Close");
+    await Promise.all([a, b, c].map((p) => click(p, "Ready")));
+    await expect.poll(() => latest(a).phase).toBe("playing");
+    expect(latest(a).boards.map((x) => [x.w, x.b])).toEqual([
+      [300000, 180000],
+      [300000, 95000],
+    ]);
+  } finally {
+    for (const p of [a, b, c]) await p.context().close();
+  }
+});

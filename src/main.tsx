@@ -15,6 +15,7 @@ import {
   defaults,
   opposite,
   SEATS,
+  timing,
   type Settings,
   type View,
   type Cmd,
@@ -50,7 +51,7 @@ function send(type: Cmd["type"], args: Partial<Cmd> = {}) {
     return;
   }
   const id = crypto.randomUUID();
-  if (state && ["swap", "remove", "edit"].includes(type)) {
+  if (state && ["swap", "remove", "edit", "time"].includes(type)) {
     pendingLobby = state.lobby;
     render();
   }
@@ -393,6 +394,64 @@ function Landing() {
     </main>
   );
 }
+const clockName = (s: number) => (s % 60 ? s + " sec" : s / 60 + " min");
+// One opponent's own time. Applies right away, like Make solo and Remove.
+function TimeFor({
+  name,
+  time,
+  room,
+  set,
+}: {
+  name: string;
+  time?: number;
+  room: number;
+  set: (time?: number) => void;
+}) {
+  const presets = [60, 180, 300, 600, 900];
+  const [custom, setCustom] = useState(!!time && !presets.includes(time));
+  const save = (value: string) => {
+    if (!value) return;
+    const next = Math.max(10, Math.min(7200, Math.round(+value)));
+    if (next !== time) set(next);
+  };
+  return (
+    <>
+      <select
+        aria-label={"Time for " + name}
+        value={custom ? "custom" : (time ?? "")}
+        onChange={(e) => {
+          const v = e.target.value;
+          setCustom(v === "custom");
+          if (v !== "custom") set(v ? +v : undefined);
+        }}
+      >
+        <option value="">Room time ({clockName(room)})</option>
+        {presets.map((s) => (
+          <option key={s} value={s}>
+            {clockName(s)}
+          </option>
+        ))}
+        <option value="custom">Custom</option>
+      </select>
+      {custom && (
+        <input
+          aria-label={"Seconds for " + name}
+          title="Seconds (10–7200)"
+          placeholder="Seconds"
+          type="number"
+          min={10}
+          max={7200}
+          autoFocus={!time}
+          defaultValue={time}
+          onBlur={(e) => save(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") save(e.currentTarget.value);
+          }}
+        />
+      )}
+    </>
+  );
+}
 function SettingsPanel({
   review,
   r,
@@ -442,7 +501,21 @@ function SettingsPanel({
             <span>
               {p.name} {i === 0 ? "· Solo" : ""} {i === r.host ? "· Host" : ""}
             </span>
-            <small>{p.online ? "Online" : "Offline"}</small>
+            <small>
+              {i > 0 && p.time && !(host && waiting)
+                ? clockName(p.time) + " · "
+                : ""}
+              {p.online ? "Online" : "Offline"}
+            </small>
+            {host && waiting && i > 0 && (
+              <TimeFor
+                key={p.name + p.time}
+                name={p.name}
+                time={p.time}
+                room={r.settings.other}
+                set={(time) => send("time", { seat: i, time })}
+              />
+            )}
             {host && waiting && (
               <>
                 {i > 0 && (
@@ -527,7 +600,7 @@ function Room({ r }: { r: View }) {
     opponent = !!r.me && !watch;
   const boards = waiting
     ? Array.from({ length: Math.max(1, r.players.length - 1) }, (_, i) =>
-        board(i + 1, r.settings, r.color),
+        board(i + 1, timing(r, i + 1), r.color),
       )
     : r.boards;
   const own = boards.find((b) => b.seat === r.me);
@@ -600,8 +673,13 @@ function Room({ r }: { r: View }) {
               {r.players.length - 1}/{SEATS} seats ·{" "}
               {r.color === "w" ? "White" : "Black"}{" "}
               <span className="wide">
-                solo · {r.settings.solo}s / {r.settings.other}s +
-                {r.settings.inc}
+                solo · {r.settings.solo}s /{" "}
+                {r.me
+                  ? timing(r, r.me).other + "s"
+                  : new Set(boards.map((b) => timing(r, b.seat).other)).size > 1
+                    ? "mixed"
+                    : timing(r, 1).other + "s"}{" "}
+                +{r.settings.inc}
               </span>
             </small>
           </>

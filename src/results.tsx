@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Chessboard } from "react-chessboard";
 import { format } from "./Board";
-import { replay, type View, type Board } from "./game";
+import { replay, timing, type View, type Board } from "./game";
 export function score(r: View) {
   const wins = r.boards.filter((b) => b.end?.winner === r.color).length,
     draws = r.boards.filter((b) => b.end?.winner === "draw").length,
@@ -23,7 +23,7 @@ export function pgn(r: View, b: Board) {
         ? "1-0"
         : "0-1";
   const name = (c: string) => r.players[c === r.color ? 0 : b.seat].name;
-  const s = r.settings;
+  const s = timing(r, b.seat);
   g.header(
     "Event",
     "141chess",

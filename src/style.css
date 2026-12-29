@@ -440,8 +440,29 @@ h2 {
 .member small {
   margin-left: auto;
 }
-.member button {
+.member button,
+.member select,
+.member input {
   padding: 5px;
+}
+.member {
+  flex-wrap: wrap;
+}
+.member span {
+  flex: 1 1 90px;
+}
+.member select,
+.member input {
+  width: auto;
+  flex: 0 1 100px;
+  margin: 0;
+}
+.member input {
+  flex-basis: 64px;
+  width: 64px;
+}
+.member span {
+  flex-basis: calc(100% - 100px);
 }
 .results h1 {
   display: block;

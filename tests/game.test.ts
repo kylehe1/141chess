@@ -1,6 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { create, act, settle, defaults, type Cmd } from "../src/game.js";
+import {
+  command,
+  create,
+  act,
+  settle,
+  defaults,
+  type Cmd,
+} from "../src/game.js";
 function match() {
   const p = { key: "1", name: "A", connection: "a", seen: 1e9, ready: true };
   const r = create("ABCDEF", p, { ...defaults, inc: 2 });
@@ -308,4 +315,53 @@ test("premove preview chains one piece, castles, promotes and never throws", () 
       }
     }
   }
+});
+
+test("the host sets one opponent's time and it lasts through a rematch", () => {
+  const r = match();
+  r.boards.forEach((b) => (b.end = { at: 1, reason: "Resigned", winner: "w" }));
+  r.phase = "results";
+  r.players.forEach((p) => (p.seen = 1000));
+  const go = (i: number, a: Partial<Cmd>) =>
+    act(r, i, { round: r.round, lobby: r.lobby, ...a } as Cmd, 1000);
+  const start = () =>
+    r.players.forEach((_, i) => go(i, { type: "ready", value: true }));
+  go(0, { type: "reset" });
+  go(1, { type: "ready", value: true });
+  assert.throws(() => go(1, { type: "time", seat: 1, time: 60 }), /Host only/);
+  assert.throws(() => go(0, { type: "time", seat: 0, time: 60 }));
+  assert.throws(() => go(0, { type: "time", seat: 9, time: 60 }));
+  go(0, { type: "time", seat: 2, time: 60 });
+  assert.ok(r.players.every((p) => !p.ready));
+  start();
+  const clocks = () => r.boards.map((b) => [b.w, b.b]);
+  const mixed = [
+    [300000, 300000],
+    [300000, 60000],
+  ];
+  assert.deepEqual(clocks(), mixed);
+  assert.throws(() => go(0, { type: "time", seat: 2, time: 90 }));
+  r.boards.forEach((b) => (b.end = { at: 1, reason: "Resigned", winner: "w" }));
+  r.phase = "results";
+  go(0, { type: "reset" });
+  start();
+  assert.deepEqual(clocks(), mixed);
+  r.boards.forEach((b) => (b.end = { at: 1, reason: "Resigned", winner: "w" }));
+  r.phase = "results";
+  go(0, { type: "reset" });
+  go(0, { type: "time", seat: 2 });
+  start();
+  assert.deepEqual(clocks()[1], [300000, 300000]);
+  for (const time of [9, 7201, 60.5])
+    assert.ok(
+      !command.safeParse({
+        id: crypto.randomUUID(),
+        room: r.code,
+        round: r.round,
+        lobby: 0,
+        type: "time",
+        seat: 1,
+        time,
+      }).success,
+    );
 });
