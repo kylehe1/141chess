@@ -220,10 +220,6 @@ wss.on("connection", (ws, req) => {
           return r;
         }
         if (p) {
-          if (r.phase === "lobby" && p.ready) {
-            p.ready = false;
-            r.lobby++;
-          }
           p.connection = connection;
           p.seen = t;
         } else if (a.type === "resume") exit = "Enter your name to join";

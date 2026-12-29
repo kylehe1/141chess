@@ -6,7 +6,7 @@ import {
   useState,
   type CSSProperties,
 } from "react";
-import { Chess, type Color, type Square } from "chess.js";
+import { Chess, SQUARES, type Color, type Square } from "chess.js";
 import { Chessboard } from "react-chessboard";
 import {
   replay,
@@ -238,6 +238,24 @@ export const Game = memo(
         verbose: true,
       });
     }, [shown, g, mine, c, enabled]);
+    // Everything a premove could plausibly reach: the moves above, plus squares
+    // the piece covers, such as your own piece you expect to be taken.
+    const targets = useMemo(() => {
+      const list = moves
+        .filter((m) => m.from === from && (!claim || rights.includes(m.san)))
+        .map((m) => ({ to: m.to as Square, capture: !!m.captured }));
+      if (from && mine && !enabled)
+        for (const to of SQUARES) {
+          const piece = shown.get(to);
+          if (
+            !(piece?.type === "k" && piece.color === c) &&
+            !list.some((t) => t.to === to) &&
+            shown.attackers(to, c).includes(from as Square)
+          )
+            list.push({ to, capture: !!piece });
+        }
+      return list;
+    }, [moves, from, claim, rights, mine, enabled, shown, c]);
     useEffect(() => {
       mark([]);
       select("");
@@ -316,7 +334,10 @@ export const Game = memo(
       if (!mine) return;
       mark([]);
       if (enabled) queue([]);
-      if (shown.get(square as Square)?.color === c) {
+      if (
+        shown.get(square as Square)?.color === c &&
+        (enabled || !targets.some((t) => t.to === square))
+      ) {
         select(from === square ? "" : square);
       } else {
         // The click that wipes drawings does not also cancel premoves.
@@ -338,11 +359,9 @@ export const Game = memo(
       for (const sq of [m.from, m.to]) styles[sq] = { background: "#d62020" };
     if (from) {
       styles[from] = { background: "#5bc1d8" };
-      for (const m of moves.filter(
-        (m) => m.from === from && (!claim || rights.includes(m.san)),
-      ))
+      for (const m of targets)
         styles[m.to] = {
-          backgroundImage: m.captured
+          backgroundImage: m.capture
             ? "radial-gradient(transparent 55%,#25343d66 56%)"
             : "radial-gradient(#182c4044 21%,transparent 23%)",
         };

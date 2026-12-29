@@ -39,7 +39,7 @@ Tests cover independent fake-time clocks, special moves, claims, flags, stale co
 
 ## Release and recovery
 
-GitHub main deploys to the root of the chess141 Vercel project. Use a feature branch and PR. Require successful Verify and preview checks before merge. Vercel builds with npm run build and serves dist. vercel.json routes only /room/:code to the SPA. The Node WebSocket function has a 300-second Hobby limit. Clients reconnect and resume across renewals. Check [WebSocket hosting](https://vercel.com/docs/functions/websockets) and [limits](https://vercel.com/docs/functions/limitations) before changing plans or runtimes.
+GitHub main deploys to the root of the chess141 Vercel project. Use a feature branch and PR. Require successful Verify and preview checks before merge. Vercel builds with npm run build and serves dist. vercel.json routes only /room/:code to the SPA. The Node WebSocket function has a 300-second Hobby limit. Clients open a replacement socket after 200 seconds, during a quiet second, and swap to it before the cutoff. If that fails they reconnect and resume. Check [WebSocket hosting](https://vercel.com/docs/functions/websockets) and [limits](https://vercel.com/docs/functions/limitations) before changing plans or runtimes.
 
 Connect the Marketplace Redis integration to Preview and Production as REDIS_URL. The free database is shared, with distinct key prefixes for local, production and each preview branch. VERCEL_ENV, VERCEL_GIT_COMMIT_REF and VERCEL_URL are supplied by Vercel. Capacity and eviction depend on the Redis plan. Monitor memory, connections and Vercel function usage. Free resources have no guaranteed availability. Do not use this setup for paid tournaments.
 

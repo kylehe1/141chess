@@ -659,3 +659,137 @@ test("chained premoves cost no time and closed tabs end only their games", async
     for (const p of [a, b, c]) await p.context().close();
   }
 });
+
+test("premoves can recapture on your own piece and cancel if it is not taken", async ({
+  browser,
+}) => {
+  const a = await open(browser, base, 0);
+  await click(a, "Create Room");
+  await button(a, "Ready").waitFor();
+  const b = await open(browser, a.url(), 1);
+  try {
+    await click(b, "Join Room");
+    await expect(a.locator(".player")).toHaveCount(2);
+    await Promise.all([a, b].map((p) => click(p, "Ready")));
+    const square = (p: Page, s: string) =>
+      board(p, 1)
+        .locator('[data-square="' + s + '"]')
+        .first();
+    await move(a, 1, "e2e4");
+    await move(b, 1, "d7d5");
+    await move(a, 1, "b1c3");
+    // The c3 knight covers its own e4 pawn. A piece it does not cover is
+    // selected instead, and the king is never a target.
+    await square(a, "c3").click();
+    await expect(square(a, "e4").locator(":scope > div")).toHaveCSS(
+      "background-image",
+      /radial-gradient/,
+    );
+    await square(a, "h2").click();
+    await expect(board(a, 1)).not.toHaveAttribute("data-premove");
+    await square(a, "c3").click();
+    await square(a, "e4").click();
+    await expect(board(a, 1)).toHaveAttribute("data-premove", "c3e4");
+    await shot(a, "premove-recapture");
+    for (const s of ["d5", "e4"]) await square(b, s).click();
+    await expect(board(a, 1)).toHaveAttribute("data-plies", "5");
+    expect(latest(a).boards[0].moves.at(-1)).toBe("Nxe4");
+    // By drag this time, and black leaves the knight alone.
+    const from = (await square(a, "d1").boundingBox())!,
+      to = (await square(a, "d2").boundingBox())!;
+    await a.mouse.move(from.x + 20, from.y + 20);
+    await a.mouse.down();
+    await a.mouse.move(to.x + 20, to.y + 20, { steps: 10 });
+    await a.mouse.up();
+    await expect(board(a, 1)).toHaveAttribute("data-premove", "d1d2");
+    await move(b, 1, "a7a6");
+    await expect(board(a, 1)).not.toHaveAttribute("data-premove");
+    await expect(board(a, 1)).toHaveAttribute("data-active", "true");
+    await expect(square(a, "d2").locator('[data-piece="wP"]')).toHaveCount(1);
+    expect(latest(a).boards[0].moves.length).toBe(6);
+  } finally {
+    for (const p of [a, b]) await p.context().close();
+  }
+});
+
+test("connections renew without anyone noticing", async ({ browser }) => {
+  test.skip(!!process.env.BASE, "Shortens the renewal time in dev source");
+  const counts = new Map<Page, number>();
+  const seen: string[] = [];
+  const watch = async (p: Page) => {
+    await p.route("**/src/main.tsx*", async (route) => {
+      const res = await route.fetch();
+      const body = await res.text();
+      expect(body).toMatch(/const RENEW = \w+/);
+      await route.fulfill({
+        response: res,
+        body: body.replace(/const RENEW = \w+/, "const RENEW = 2500"),
+      });
+    });
+    p.on("websocket", (ws) => {
+      if (!ws.url().includes("/api/ws")) return;
+      counts.set(p, (counts.get(p) ?? 0) + 1);
+      ws.on("framereceived", (f) => {
+        const m = JSON.parse(f.payload.toString());
+        if (m.error) seen.push("error " + m.error);
+        if (m.state?.players.some((x: { online: boolean }) => !x.online))
+          seen.push("offline");
+      });
+    });
+    await p.reload();
+    await p.evaluate(() => {
+      new MutationObserver(() => {
+        if (document.querySelector('[role="alert"]'))
+          document.documentElement.dataset.alerted = "1";
+      }).observe(document.body, { childList: true, subtree: true });
+    });
+  };
+  const a = await open(browser, base, 0);
+  await watch(a);
+  await click(a, "Create Room");
+  await button(a, "Ready").waitFor();
+  const b = await open(browser, a.url(), 1);
+  try {
+    await watch(b);
+    await click(b, "Join Room");
+    await expect(a.locator(".player")).toHaveCount(2);
+    // Readiness survives a renewal in the lobby.
+    await click(a, "Ready");
+    const early = counts.get(a)!;
+    await expect.poll(() => counts.get(a)!).toBeGreaterThan(early + 1);
+    await expect(button(a, "Not Ready")).toBeVisible();
+    await click(b, "Ready");
+    await move(a, 1, "e2e4");
+    // A queued premove survives too.
+    for (const s of ["d2", "d4"])
+      await board(a, 1)
+        .locator('[data-square="' + s + '"]')
+        .first()
+        .click();
+    const before = [a, b].map((p) => counts.get(p)!);
+    await expect
+      .poll(() => [a, b].every((p, i) => counts.get(p)! > before[i] + 1))
+      .toBe(true);
+    await expect(board(a, 1)).toHaveAttribute("data-premove", "d2d4");
+    for (const s of ["e7", "e5"])
+      await board(b, 1)
+        .locator('[data-square="' + s + '"]')
+        .first()
+        .click();
+    for (const p of [a, b])
+      await expect(board(p, 1)).toHaveAttribute("data-plies", "3");
+    // Keep playing straight through several more swaps.
+    const line = "e5d4 d1d4 b8c6 d4d1 g8f6 b1c3 f8b4 c1d2".split(" ");
+    for (const [i, m] of line.entries()) {
+      await move(i % 2 ? a : b, 1, m);
+      await a.waitForTimeout(700);
+    }
+    expect(seen).toEqual([]);
+    for (const p of [a, b])
+      expect(
+        await p.evaluate(() => document.documentElement.dataset.alerted),
+      ).toBeUndefined();
+  } finally {
+    for (const p of [a, b]) await p.context().close();
+  }
+});

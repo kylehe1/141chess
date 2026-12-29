@@ -27,7 +27,12 @@ let lastPacket = performance.now(),
   probe = "",
   sentAt = 0,
   latency = 0;
-let socket: WebSocket,
+// The host cuts every connection at 300 seconds. Swap to a fresh one first.
+const RENEW = 200000;
+let renewing = false,
+  openedAt = 0,
+  commandAt = 0;
+let socket: WebSocket | undefined,
   state: View | undefined,
   online = false,
   error = "",
@@ -52,7 +57,7 @@ function send(type: Cmd["type"], args: Partial<Cmd> = {}) {
   if (type === "sync") {
     probe = id;
     sentAt = performance.now();
-  }
+  } else commandAt = performance.now();
   socket.send(
     JSON.stringify({
       type,
@@ -64,18 +69,30 @@ function send(type: Cmd["type"], args: Partial<Cmd> = {}) {
     }),
   );
 }
-async function connect() {
+async function connect(old?: WebSocket) {
   try {
     await fetch("/api/ws", { cache: "no-store" });
-    socket = new WebSocket(location.origin.replace("http", "ws") + "/api/ws");
-    socket.onopen = () => {
-      online = !state;
-      lastPacket = performance.now();
+    const ws = new WebSocket(location.origin.replace("http", "ws") + "/api/ws");
+    if (!old) socket = ws;
+    ws.onopen = () => {
+      renewing = false;
+      if (old) {
+        // A drop or a fresh command during the handshake: leave things alone.
+        if (socket !== old || old.readyState !== 1 || !quiet()) {
+          ws.onclose = null;
+          ws.close();
+          return;
+        }
+        // The server retires the old socket once this one resumes the seat.
+        old.onmessage = old.onclose = null;
+        socket = ws;
+      } else online = !state;
+      openedAt = lastPacket = performance.now();
       retry = 500;
       if (/^[A-Z2-9]{6}$/.test(path())) send("resume");
       render();
     };
-    socket.onmessage = (e) => {
+    ws.onmessage = (e) => {
       lastPacket = performance.now();
       const m = JSON.parse(e.data);
       if (m.alive) return;
@@ -127,17 +144,35 @@ async function connect() {
       }
       render();
     };
-    socket.onclose = (e) => {
+    ws.onclose = (e) => {
+      renewing = false;
+      if (socket !== ws) return;
       pendingLobby = undefined;
       online = false;
       render();
       if (e.code !== 4000)
-        setTimeout(connect, (retry = Math.min(6000, retry * 2)));
+        setTimeout(() => connect(), (retry = Math.min(6000, retry * 2)));
     };
   } catch {
-    setTimeout(connect, 2000);
+    renewing = false;
+    if (!old) setTimeout(() => connect(), 2000);
   }
 }
+// A command still in flight on the old socket would be refused after the swap.
+const quiet = () => performance.now() - commandAt > 1000;
+setInterval(() => {
+  if (
+    !renewing &&
+    state &&
+    online &&
+    socket?.readyState === 1 &&
+    performance.now() - openedAt > RENEW &&
+    quiet()
+  ) {
+    renewing = true;
+    void connect(socket);
+  }
+}, 1000);
 setInterval(() => {
   if (socket?.readyState !== 1) return;
   if (performance.now() - lastPacket > 35000) socket.close();
