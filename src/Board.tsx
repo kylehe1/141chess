@@ -11,6 +11,7 @@ import { Chessboard } from "react-chessboard";
 import {
   replay,
   opposite,
+  canOffer,
   preview,
   type Board,
   type Cmd,
@@ -597,10 +598,12 @@ export const Game = memo(
                   ) : (
                     <>
                       <button
-                        disabled={!!b.offer}
+                        disabled={!canOffer(b, c)}
                         onClick={() => action("offer")}
                       >
-                        Offer draw
+                        {b.offer || canOffer(b, c)
+                          ? "Offer draw"
+                          : "No draw offers left"}
                       </button>
                       <button
                         className="danger"

@@ -82,6 +82,8 @@ export type Board = {
   turn: Color;
   since: number;
   offer?: Color;
+  // How many of each side's draw offers were turned down.
+  declined?: { w: number; b: number };
   last?: string[];
   end?: { at: number; reason: string; winner: Color | "draw" };
 };
@@ -112,6 +114,9 @@ export const timing = (
   ...r.settings,
   other: r.players[seat]?.time ?? r.settings.other,
 });
+export const OFFERS = 3;
+export const canOffer = (b: Board, c: Color) =>
+  !b.offer && (b.declined?.[c] ?? 0) < OFFERS;
 export const opposite = (c: Color) => (c === "w" ? "b" : "w");
 export function board(seat: number, s: Settings, c: Color, start = 0): Board {
   return {
@@ -383,15 +388,21 @@ export function act(r: Room, i: number, a: Cmd, t: number) {
     b.end = { reason, winner, at: t };
     delete b.offer;
   };
+  const decline = () => {
+    b.declined ??= { w: 0, b: 0 };
+    b.declined[opposite(c)]++;
+    delete b.offer;
+  };
   if (a.type === "offer") {
     requireThat(!b.offer);
+    requireThat(canOffer(b, c), "No draw offers left this game");
     b.offer = c;
     return;
   }
   if (a.type === "decline" || a.type === "accept") {
     requireThat(b.offer === opposite(c));
     if (a.type === "decline") {
-      delete b.offer;
+      decline();
       return;
     }
     b[b.turn] -= t - b.since;
@@ -423,7 +434,8 @@ export function act(r: Room, i: number, a: Cmd, t: number) {
   b.turn = g.turn();
   b.fen = g.fen();
   b.moves.push(san);
-  if (b.offer === opposite(c)) delete b.offer;
+  // Playing on instead of answering turns the offer down.
+  if (b.offer === opposite(c)) decline();
   if (g.isCheckmate()) finish("Checkmate", c);
   else if (g.isStalemate()) finish("Stalemate", "draw");
   else if (g.isInsufficientMaterial()) finish("Insufficient material", "draw");

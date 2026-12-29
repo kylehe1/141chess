@@ -382,3 +382,31 @@ test("the host sets one opponent's time and it lasts through a rematch", () => {
       }).success,
     );
 });
+
+test("three declined draw offers use up that player's offers in that game", () => {
+  const r = match(),
+    b = r.boards[0];
+  const go = (i: number, a: Partial<Cmd>) =>
+    act(
+      r,
+      i,
+      { round: r.round, board: "1", version: b.moves.length, ...a } as Cmd,
+      1,
+    );
+  for (let i = 0; i < 2; i++) {
+    go(1, { type: "offer" });
+    go(0, { type: "decline" });
+  }
+  // Moving without answering counts as the third.
+  go(1, { type: "offer" });
+  go(0, { type: "move", from: "e2", to: "e4" });
+  assert.equal(b.offer, undefined);
+  assert.throws(() => go(1, { type: "offer" }), /No draw offers left/);
+  assert.equal(b.offer, undefined);
+  // The other player and the other games are unaffected.
+  go(2, { type: "offer", board: "2", version: 0 });
+  assert.equal(r.boards[1].offer, "b");
+  go(0, { type: "offer" });
+  go(1, { type: "accept" });
+  assert.equal(b.end?.reason, "Agreed draw");
+});

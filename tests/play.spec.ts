@@ -973,3 +973,33 @@ test("a third repetition ends only that game, on every screen", async ({
     for (const p of [a, b, c]) await p.context().close();
   }
 });
+
+test("draw offers run out after three are declined", async ({ browser }) => {
+  const a = await open(browser, base, 0);
+  await click(a, "Create Room");
+  await button(a, "Ready").waitFor();
+  const b = await open(browser, a.url(), 1);
+  try {
+    await click(b, "Join Room");
+    await expect(a.locator(".player")).toHaveCount(2);
+    await Promise.all([a, b].map((p) => click(p, "Ready")));
+    await expect(board(a, 1)).toHaveAttribute("data-active", "true");
+    for (let i = 0; i < 3; i++) {
+      await click(b, "Draw / Resign");
+      await click(b, "Offer draw");
+      await click(a, "Decline");
+      await expect(b.locator(".notice")).toHaveCount(0);
+    }
+    await click(b, "Draw / Resign");
+    await expect(button(b, "No draw offers left")).toBeDisabled();
+    await expect(button(b, "Resign")).toBeEnabled();
+    await shot(b, "no-offers");
+    await click(b, "Cancel");
+    await click(a, "Draw / Resign");
+    await click(a, "Offer draw");
+    await click(b, "Accept");
+    await expect(a.locator(".finished")).toContainText("Agreed draw");
+  } finally {
+    for (const p of [a, b]) await p.context().close();
+  }
+});
