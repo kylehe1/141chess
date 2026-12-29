@@ -173,10 +173,13 @@ type Props = {
   hidden?: boolean;
   compact?: boolean;
   mini?: boolean;
+  sole?: boolean;
   playing: boolean;
   notation: boolean;
   send: Send;
 };
+// With several boards on screen, the arrow keys follow the mouse.
+let hovered = "";
 export const Game = memo(
   function Game({
     b,
@@ -190,6 +193,7 @@ export const Game = memo(
     hidden,
     compact,
     mini,
+    sole,
   }: Props) {
     const c = mini || me === b.seat ? opposite(solo) : solo;
     const mine = !mini && playing && !b.end && (me === 0 || me === b.seat);
@@ -204,6 +208,44 @@ export const Game = memo(
       wiped = useRef(false),
       sent = useRef(-1);
     const version = b.moves.length;
+    // Browsing is tied to one version, so any new move returns to the live board.
+    const [browse, setBrowse] = useState({ version: 0, ply: 0 });
+    const ply = browse.version === version ? browse.ply : version;
+    const past = useMemo(
+      () => (ply < version ? replay(b, ply) : undefined),
+      [b, ply, version],
+    );
+    useEffect(() => {
+      if (hidden || mini) return;
+      const key = (e: KeyboardEvent) => {
+        const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+        if (
+          !step ||
+          e.defaultPrevented ||
+          e.altKey ||
+          e.ctrlKey ||
+          e.metaKey ||
+          e.shiftKey ||
+          !(sole || hovered === b.id) ||
+          document.querySelector(".backdrop")
+        )
+          return;
+        e.preventDefault();
+        select("");
+        setBrowse((old) => ({
+          version,
+          ply: Math.max(
+            0,
+            Math.min(
+              version,
+              (old.version === version ? old.ply : version) + step,
+            ),
+          ),
+        }));
+      };
+      addEventListener("keydown", key);
+      return () => removeEventListener("keydown", key);
+    }, [version, hidden, mini, sole, b.id]);
     // Premove n waits for ply `at`. Played ones drop out as the version advances.
     const premoves = useMemo(
       () => queued.filter((q) => q.at >= version),
@@ -331,6 +373,10 @@ export const Game = memo(
       return true;
     };
     const click = (square: string) => {
+      if (past) {
+        setBrowse({ version, ply: version });
+        return;
+      }
       if (!mine) return;
       mark([]);
       if (enabled) queue([]);
@@ -353,9 +399,10 @@ export const Game = memo(
       setClaim(false);
     };
     const styles: Record<string, CSSProperties> = {};
-    for (const s of b.last || [])
+    const played = past?.history({ verbose: true }).at(-1);
+    for (const s of (past ? played && [played.from, played.to] : b.last) || [])
       styles[s] = { boxShadow: "inset 0 0 0 100px #24cced72" };
-    for (const m of premoves)
+    for (const m of past ? [] : premoves)
       for (const sq of [m.from, m.to]) styles[sq] = { background: "#d62020" };
     if (from) {
       styles[from] = { background: "#5bc1d8" };
@@ -366,8 +413,9 @@ export const Game = memo(
             : "radial-gradient(#182c4044 21%,transparent 23%)",
         };
     }
-    if (g.inCheck())
-      styles[g.findPiece({ type: "k", color: g.turn() })[0]] = {
+    const position = past ?? g;
+    if (position.inCheck())
+      styles[position.findPiece({ type: "k", color: position.turn() })[0]] = {
         background: "#ef6161",
       };
     for (const square of marks) styles[square] = { background: "#e45454" };
@@ -382,13 +430,15 @@ export const Game = memo(
         outline: "3px solid #f6b728",
         outlineOffset: -3,
       };
-    const label = b.end
-      ? b.end.reason
-      : enabled
-        ? "Your move"
-        : playing
-          ? (b.turn === "w" ? "White" : "Black") + " to move"
-          : "Waiting";
+    const label = past
+      ? `Viewing move ${ply} of ${version}`
+      : b.end
+        ? b.end.reason
+        : enabled
+          ? "Your move"
+          : playing
+            ? (b.turn === "w" ? "White" : "Black") + " to move"
+            : "Waiting";
     const result =
       b.end?.winner === "draw"
         ? ["Timeout", "Stalemate"].includes(b.end.reason)
@@ -401,6 +451,10 @@ export const Game = memo(
         data-board={b.id}
         data-plies={b.moves.length}
         data-active={enabled}
+        data-past={past ? ply : undefined}
+        onPointerEnter={() => {
+          if (!mini) hovered = b.id;
+        }}
         data-premove={premoves.map((m) => m.from + m.to).join(",") || undefined}
       >
         <header>
@@ -461,6 +515,8 @@ export const Game = memo(
             }}
             onBlur={() => focus(-1)}
             onKeyDown={(e) => {
+              // Without a keyboard cursor, arrows browse the game instead.
+              if (cursor < 0 && e.key.startsWith("Arrow")) return;
               const d: Record<string, number> = {
                 ArrowLeft: -1,
                 ArrowRight: 1,
@@ -498,7 +554,7 @@ export const Game = memo(
             <Chessboard
               options={{
                 id: "game-" + b.id,
-                position: shown.fen(),
+                position: (past ?? shown).fen(),
                 boardOrientation: c === "w" ? "white" : "black",
                 showAnimations: false,
                 allowDrawingArrows: mine,
@@ -533,7 +589,7 @@ export const Game = memo(
                 lightSquareStyle: { backgroundColor: "#dee7ef" },
                 darkSquareStyle: { backgroundColor: "#7899b0" },
                 squareStyles: styles,
-                allowDragging: mine,
+                allowDragging: mine && !past,
                 canDragPiece: ({ piece }) => piece.pieceType[0] === c,
                 onSquareClick: ({ square }) => click(square),
                 onPieceDrop: ({ sourceSquare, targetSquare }) =>
@@ -541,7 +597,7 @@ export const Game = memo(
               }}
             />
           </div>
-          {!enabled && (
+          {!enabled && !past && (
             <div
               className={
                 "shade " + (b.end ? "finished" : playing ? "" : "waiting")
@@ -620,6 +676,7 @@ export const Game = memo(
   (a, b) =>
     a.hidden === b.hidden &&
     a.compact === b.compact &&
+    a.sole === b.sole &&
     a.b === b.b &&
     a.playing === b.playing &&
     a.notation === b.notation &&

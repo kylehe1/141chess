@@ -793,3 +793,91 @@ test("connections renew without anyone noticing", async ({ browser }) => {
     for (const p of [a, b]) await p.context().close();
   }
 });
+
+test("arrow keys browse earlier moves until a live move arrives", async ({
+  browser,
+}) => {
+  const a = await open(browser, base, 0);
+  await click(a, "Create Room");
+  await button(a, "Ready").waitFor();
+  const b = await open(browser, a.url(), 1);
+  await click(b, "Join Room");
+  await expect(a.locator(".player")).toHaveCount(2);
+  const c = await open(browser, a.url(), 2);
+  try {
+    await click(c, "Join Room");
+    for (const p of [a, b, c])
+      await expect(p.locator(".player")).toHaveCount(3);
+    await Promise.all([a, b, c].map((p) => click(p, "Ready")));
+    const piece = (p: Page, n: number, s: string) =>
+      board(p, n).locator('[data-square="' + s + '"] [data-piece]');
+    const past = (p: Page, n: number, ply: string | null) =>
+      ply === null
+        ? expect(board(p, n)).not.toHaveAttribute("data-past")
+        : expect(board(p, n)).toHaveAttribute("data-past", ply);
+    await move(a, 2, "d2d4");
+    await move(a, 1, "e2e4");
+    await move(b, 1, "e7e5");
+    await move(a, 1, "g1f3");
+    // An opponent browses straight after clicking their own board.
+    await b.keyboard.press("ArrowRight");
+    await past(b, 1, null);
+    await b.keyboard.press("ArrowLeft");
+    await past(b, 1, "2");
+    await expect(piece(b, 1, "g1")).toHaveCount(1);
+    await expect(piece(b, 1, "f3")).toHaveCount(0);
+    for (let i = 0; i < 5; i++) await b.keyboard.press("ArrowLeft");
+    await past(b, 1, "0");
+    await expect(piece(b, 1, "e2")).toHaveCount(1);
+    await b.keyboard.press("ArrowRight");
+    await past(b, 1, "1");
+    await shot(b, "browse");
+    // A click returns to the live board without playing or selecting.
+    await board(b, 1).locator('[data-square="d7"]').first().click();
+    await past(b, 1, null);
+    await expect(piece(b, 1, "f3")).toHaveCount(1);
+    await move(b, 1, "b8c6");
+    // The solo player's keys follow the mouse, one board at a time.
+    await board(a, 2).hover();
+    await a.keyboard.press("ArrowLeft");
+    await past(a, 2, "0");
+    await past(a, 1, null);
+    await board(a, 1).hover();
+    await a.keyboard.press("ArrowLeft");
+    await past(a, 1, "3");
+    // A move elsewhere leaves it alone. A live move on it jumps back.
+    await move(c, 2, "d7d5");
+    await past(a, 2, null);
+    await past(a, 1, "3");
+    await a.keyboard.press("ArrowRight");
+    await past(a, 1, null);
+    // A premove queued before browsing still plays, and shows the live board.
+    await move(a, 1, "f1c4");
+    for (const s of ["d2", "d3"])
+      await board(a, 1)
+        .locator('[data-square="' + s + '"]')
+        .first()
+        .click();
+    await expect(board(a, 1)).toHaveAttribute("data-premove", "d2d3");
+    await a.keyboard.press("ArrowLeft");
+    await past(a, 1, "4");
+    for (const s of ["g8", "f6"])
+      await board(b, 1)
+        .locator('[data-square="' + s + '"]')
+        .first()
+        .click();
+    await expect(board(a, 1)).toHaveAttribute("data-plies", "7");
+    await past(a, 1, null);
+    await expect(piece(a, 1, "d3")).toHaveCount(1);
+    // Finished games can be browsed too, without the result in the way.
+    await click(b, "Draw / Resign");
+    await click(b, "Resign");
+    await click(b, "Confirm resignation");
+    await expect(board(b, 1).locator(".finished")).toHaveCount(1);
+    await b.keyboard.press("ArrowLeft");
+    await past(b, 1, "6");
+    await expect(board(b, 1).locator(".finished")).toHaveCount(0);
+  } finally {
+    for (const p of [a, b, c]) await p.context().close();
+  }
+});

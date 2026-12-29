@@ -688,6 +688,7 @@ function Room({ r }: { r: View }) {
               playing={!waiting && online}
               hidden={!visible.includes(b)}
               compact={!detail}
+              sole={visible.length === 1}
               notation={notation}
               send={send}
             />
