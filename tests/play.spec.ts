@@ -1003,3 +1003,93 @@ test("draw offers run out after three are declined", async ({ browser }) => {
     for (const p of [a, b]) await p.context().close();
   }
 });
+
+test("moves show at once, refused ones go back, and late news never adds time", async ({
+  browser,
+}) => {
+  const a = await open(browser, base, 0);
+  await a.locator("select").first().selectOption("0");
+  await a.getByLabel("Solo seconds").fill("14");
+  await click(a, "Create Room");
+  await button(a, "Ready").waitFor();
+  const b = await open(browser, a.url(), 1);
+  let delay = 0,
+    refuse = false,
+    keep = false;
+  const kept: (() => void)[] = [];
+  await b.routeWebSocket(/api\/ws/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => {
+      const move = JSON.parse(m.toString()).type === "move";
+      if (move && refuse) ws.send(JSON.stringify({ error: "Refused" }));
+      else if (move && keep) kept.push(() => server.send(m));
+      else server.send(m);
+    });
+    let queue = Promise.resolve();
+    server.onMessage((m) => {
+      const until = Date.now() + delay;
+      delay = 0;
+      queue = queue.then(async () => {
+        const left = until - Date.now();
+        if (left > 5) await new Promise((r) => setTimeout(r, left));
+        ws.send(m);
+      });
+    });
+  });
+  await b.reload();
+  try {
+    await click(b, "Join Room");
+    await expect(a.locator(".player")).toHaveCount(2);
+    await Promise.all([a, b].map((p) => click(p, "Ready")));
+    const square = (s: string) =>
+      board(b, 1)
+        .locator('[data-square="' + s + '"]')
+        .first();
+    const pawn = (s: string) => square(s).locator('[data-piece="bP"]');
+    await move(a, 1, "e2e4");
+    await expect(board(b, 1)).toHaveAttribute("data-active", "true");
+    refuse = true;
+    for (const s of ["e7", "e5"]) await square(s).click();
+    await expect(b.getByRole("alert")).toContainText("Refused");
+    await expect(pawn("e7")).toHaveCount(1);
+    await expect(board(b, 1)).toHaveAttribute("data-active", "true");
+    refuse = false;
+    keep = true;
+    for (const s of ["e7", "e5"]) await square(s).click();
+    await expect(pawn("e5")).toHaveCount(1);
+    // Nothing has reached the server, and the clock says so.
+    await expect(board(a, 1)).toHaveAttribute("data-plies", "1");
+    await expect(b.locator(".grid .clock.active")).toHaveAccessibleName(
+      "Opponent clock",
+    );
+    kept.forEach((go) => go());
+    keep = false;
+    await expect(board(a, 1)).toHaveAttribute("data-plies", "2");
+    await b.evaluate(() => {
+      const w = window as unknown as { seen: number[] };
+      w.seen = [];
+      const look = () => {
+        const [m, s] = document
+          .querySelector(".grid .clock")!
+          .textContent!.split(":");
+        w.seen.push(+m * 60 + +s);
+        requestAnimationFrame(look);
+      };
+      look();
+    });
+    delay = 3000;
+    await move(a, 1, "g1f3");
+    await expect(board(b, 1)).toContainText("Timeout", { timeout: 20000 });
+    await b.waitForTimeout(100);
+    const seen = await b.evaluate(
+      () => (window as unknown as { seen: number[] }).seen,
+    );
+    const drops = seen.slice(1).map((s, i) => seen[i] - s);
+    // The lost time shows on arrival, then the clock runs smoothly to zero.
+    expect(Math.max(...drops)).toBeGreaterThan(2);
+    expect(seen.at(-1)).toBe(0);
+    expect(Math.max(...drops.slice(-60))).toBeLessThan(0.5);
+  } finally {
+    for (const p of [a, b]) await p.context().close();
+  }
+});

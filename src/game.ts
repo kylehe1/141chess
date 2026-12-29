@@ -185,6 +185,22 @@ export function replay(b: Board, n = b.moves.length) {
   for (const san of b.moves.slice(0, n)) g.move(san);
   return g;
 }
+// The board as it will look once the server accepts this move. Display only.
+export function advance(
+  b: Board,
+  m: { from: string; to: string; promotion?: Cmd["promotion"] },
+): Board {
+  const g = new Chess(b.fen);
+  const { san } = g.move({ from: m.from, to: m.to, promotion: m.promotion });
+  return {
+    ...b,
+    moves: [...b.moves, san],
+    fen: g.fen(),
+    turn: g.turn(),
+    last: [m.from, m.to],
+    offer: b.offer === b.turn ? b.offer : undefined,
+  };
+}
 export type Premove = {
   from: string;
   to: string;

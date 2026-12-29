@@ -11,6 +11,7 @@ import { Chessboard } from "react-chessboard";
 import {
   replay,
   opposite,
+  advance,
   canOffer,
   preview,
   type Board,
@@ -18,10 +19,20 @@ import {
   type Premove,
 } from "./game";
 export type Send = (type: Cmd["type"], params?: Partial<Cmd>) => void;
-let offset = 0;
-export function sample(t: number) {
-  const next = t - performance.now();
-  offset = Math.abs(offset - next) > 250 ? next : 0.8 * offset + 0.2 * next;
+// Server time minus local time. A message can only arrive late, never early, so
+// one that implies an earlier server time is a delay, not a correction. A round
+// trip started at `sent` bounds the answer on both sides and may lower it.
+let offset = -Infinity,
+  best = Infinity;
+export function sample(t: number, sent?: number) {
+  const now = performance.now();
+  if (sent === undefined) offset = Math.max(offset, t - now);
+  else {
+    const half = (now - sent) / 2;
+    if (half <= best * 1.5 || offset < t - now || offset > t - sent)
+      offset = t - now + half;
+    best = Math.min(best, half);
+  }
 }
 export function format(ms: number) {
   const n = Math.max(0, Math.ceil(ms / 100));
@@ -45,12 +56,15 @@ function Clock({
   hold: boolean;
 }) {
   const active = !b.end && !!b.since && c === b.turn;
-  const running = active && !hold;
+  // The server forgives a premove up to one second of travel time.
   const remaining = () =>
-    b[c] - (running ? Math.max(0, performance.now() + offset - b.since) : 0);
+    b[c] -
+    (active
+      ? Math.max(0, performance.now() + offset - b.since - (hold ? 1000 : 0))
+      : 0);
   const ref = useRef<HTMLSpanElement>(null);
   useEffect(() => {
-    if (!running) return;
+    if (!active) return;
     const id = setInterval(() => {
       if (ref.current) {
         const ms = remaining();
@@ -59,7 +73,7 @@ function Clock({
       }
     }, 50);
     return () => clearInterval(id);
-  }, [running, b.since, b[c]]);
+  }, [active, hold, b.since, b[c]]);
   return (
     <span
       ref={ref}
@@ -155,6 +169,8 @@ type Props = {
   mini?: boolean;
   sole?: boolean;
   playing: boolean;
+  // Goes up whenever the server turns a command down.
+  refused?: number;
   notation: boolean;
   send: Send;
 };
@@ -162,12 +178,13 @@ type Props = {
 let hovered = "";
 export const Game = memo(
   function Game({
-    b,
+    b: confirmed,
     solo,
     name,
     self,
     me,
     playing,
+    refused = 0,
     notation,
     send,
     hidden,
@@ -175,6 +192,20 @@ export const Game = memo(
     mini,
     sole,
   }: Props) {
+    // Show our own move at once. The clocks keep following the server's board.
+    const [pending, expect] = useState<
+      Omit<Premove, "at"> & { version: number; refused: number; pre: boolean }
+    >();
+    const ahead =
+      !!pending &&
+      playing &&
+      !confirmed.end &&
+      pending.refused === refused &&
+      pending.version === confirmed.moves.length;
+    const b = useMemo(
+      () => (ahead ? advance(confirmed, pending) : confirmed),
+      [ahead, confirmed, pending],
+    );
     const c = mini || me === b.seat ? opposite(solo) : solo;
     const mine = !mini && playing && !b.end && (me === 0 || me === b.seat);
     const enabled = mine && c === b.turn;
@@ -231,6 +262,7 @@ export const Game = memo(
       [queued, version],
     );
     const firing = enabled && premoves[0]?.at === version;
+    const held = firing || (ahead && pending.pre);
     const promoKey =
       "promotion:" + self + ":" + name + ":" + b.since + ":" + b.id;
     const [promo, promote] = useState<string[]>(() =>
@@ -290,6 +322,7 @@ export const Game = memo(
         )
       ) {
         sent.current = version;
+        expect({ from, to, promotion, version, refused, pre: true });
         send("move", {
           from,
           to,
@@ -299,7 +332,8 @@ export const Game = memo(
           version,
         });
       } else queue([]);
-    }, [premoves, firing, version, moves, mine, b.id, send]);
+    }, [premoves, firing, version, moves, mine, b.id, send, refused]);
+    useEffect(() => queue([]), [refused]);
     useEffect(() => {
       if (b.offer === opposite(c)) setMenu("");
     }, [b.offer, c]);
@@ -345,7 +379,10 @@ export const Game = memo(
       const m = moves.find((x) => x.from === source && x.to === to);
       if (!m) return false;
       if (m.promotion && !promotion) promote([source, to]);
-      else action("move", { from: source, to, promotion });
+      else {
+        expect({ from: source, to, promotion, version, refused, pre: false });
+        action("move", { from: source, to, promotion });
+      }
       return true;
     };
     const click = (square: string) => {
@@ -434,10 +471,10 @@ export const Game = memo(
       >
         <header>
           <Clock
-            b={b}
+            b={confirmed}
             c={opposite(solo)}
             solo={false}
-            hold={firing && c !== solo}
+            hold={held && c !== solo}
           />
           <button
             disabled={!mine}
@@ -449,7 +486,7 @@ export const Game = memo(
             {mine ? " ⋮" : ""}
           </button>
           {mine && b.offer === c && <small className="notice">Offered</small>}
-          <Clock b={b} c={solo} solo hold={firing && c === solo} />
+          <Clock b={confirmed} c={solo} solo hold={held && c === solo} />
         </header>
         <div className="surface">
           <div
@@ -635,6 +672,7 @@ export const Game = memo(
     a.sole === b.sole &&
     a.b === b.b &&
     a.playing === b.playing &&
+    a.refused === b.refused &&
     a.notation === b.notation &&
     a.me === b.me &&
     a.solo === b.solo &&

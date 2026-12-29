@@ -27,7 +27,7 @@ let pendingLobby: number | undefined;
 let lastPacket = performance.now(),
   probe = "",
   sentAt = 0,
-  latency = 0;
+  refused = 0;
 // The host cuts every connection at 300 seconds. Swap to a fresh one first.
 const RENEW = 200000;
 let renewing = false,
@@ -47,6 +47,7 @@ function send(type: Cmd["type"], args: Partial<Cmd> = {}) {
   error = "";
   if (socket?.readyState !== 1) {
     error = "Reconnecting…";
+    refused++;
     render();
     return;
   }
@@ -59,6 +60,7 @@ function send(type: Cmd["type"], args: Partial<Cmd> = {}) {
     probe = id;
     sentAt = performance.now();
   } else commandAt = performance.now();
+  if (type === "move") tick();
   socket.send(
     JSON.stringify({
       type,
@@ -98,11 +100,7 @@ async function connect(old?: WebSocket) {
       const m = JSON.parse(e.data);
       if (m.alive) return;
       if (m.sample && m.id === probe) {
-        const half = (performance.now() - sentAt) / 2;
-        if (half < 1000) {
-          latency = half;
-          sample(m.sample + half);
-        }
+        sample(m.sample, sentAt);
         return;
       }
       online = true;
@@ -116,6 +114,7 @@ async function connect(old?: WebSocket) {
       }
       if (m.error) {
         pendingLobby = undefined;
+        refused++;
         error = m.error;
         render();
         return;
@@ -124,7 +123,7 @@ async function connect(old?: WebSocket) {
         if (!state) error = "";
         if (!state || state.code !== m.state.code)
           setTimeout(() => send("sync"), 100);
-        sample(m.t + latency);
+        sample(m.t);
         const next: View = m.state;
         if (next.lobby !== pendingLobby) pendingLobby = undefined;
         if (state?.round === next.round)
@@ -136,7 +135,15 @@ async function connect(old?: WebSocket) {
               old &&
               b.moves.length > old.moves.length &&
               // Other games stay silent while you are still playing yours.
-              (!next.me || b.seat === next.me || next.boards[next.me - 1].end)
+              (!next.me ||
+                b.seat === next.me ||
+                next.boards[next.me - 1].end) &&
+              // Your own move already made its sound.
+              !(
+                b.moves.length === old.moves.length + 1 &&
+                (!next.me || b.seat === next.me) &&
+                old.turn === (next.me ? opposite(next.color) : next.color)
+              )
             )
               tick();
           }
@@ -767,6 +774,7 @@ function Room({ r }: { r: View }) {
               hidden={!visible.includes(b)}
               compact={!detail}
               sole={visible.length === 1}
+              refused={refused}
               notation={notation}
               send={send}
             />
