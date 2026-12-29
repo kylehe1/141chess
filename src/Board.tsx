@@ -119,6 +119,29 @@ export function layout(n: number, w: number, h: number, compact = false) {
   }
   return { size, cols, gap };
 }
+// Small view-only boards. Prefers full rows, and only uses fewer columns when
+// that makes the boards clearly larger. 32px holds each name and clock pair.
+export function miniatures(
+  n: number,
+  w: number,
+  h: number,
+  most: number,
+  max: number,
+) {
+  let size = 0,
+    cols = 1;
+  for (let i = Math.min(most, n); i > 0; i--) {
+    const rows = Math.ceil(n / i);
+    const s = Math.floor(
+      Math.min(max, (w - 6 * (i - 1)) / i, (h - 6 * (rows - 1)) / rows - 32),
+    );
+    if (s > size * 1.15) {
+      size = s;
+      cols = i;
+    }
+  }
+  return { size, cols };
+}
 
 // Offer a separate claim only when the current position or a specific legal
 // continuation qualifies. The server replays the game before honoring it.
@@ -149,6 +172,7 @@ type Props = {
   me: number;
   hidden?: boolean;
   compact?: boolean;
+  mini?: boolean;
   playing: boolean;
   notation: boolean;
   send: Send;
@@ -165,9 +189,10 @@ export const Game = memo(
     send,
     hidden,
     compact,
+    mini,
   }: Props) {
-    const c = me === b.seat ? opposite(solo) : solo;
-    const mine = playing && !b.end && (me === 0 || me === b.seat);
+    const c = mini || me === b.seat ? opposite(solo) : solo;
+    const mine = !mini && playing && !b.end && (me === 0 || me === b.seat);
     const enabled = mine && c === b.turn;
     const [from, select] = useState(""),
       [menu, setMenu] = useState(""),

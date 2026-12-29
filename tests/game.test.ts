@@ -115,7 +115,7 @@ test("flag against bare king, bishop and knight material", () => {
 test("rematch ignores old deadline, rejects stale round, hides other games", () => {
   const r = match(),
     old = r.round;
-  assert.equal(view(r, 1).boards.length, 1);
+  assert.equal(view(r, 1).boards.length, r.boards.length);
   assert.ok(!JSON.stringify(view(r, 1)).includes("connection"));
   settle(r, 400000);
   r.players.forEach((p) => {

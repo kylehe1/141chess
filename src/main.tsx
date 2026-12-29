@@ -19,7 +19,7 @@ import {
   type View,
   type Cmd,
 } from "./game";
-import { Game, layout, sample, Captures } from "./Board";
+import { Game, layout, miniatures, sample, Captures } from "./Board";
 import { Results } from "./results";
 import "./style.css";
 let pendingLobby: number | undefined;
@@ -114,7 +114,13 @@ async function connect() {
             const old = state.boards.find((x) => x.id === b.id);
             if (old && JSON.stringify(old) === JSON.stringify(b))
               next.boards[i] = old;
-            else if (old && b.moves.length > old.moves.length) tick();
+            else if (
+              old &&
+              b.moves.length > old.moves.length &&
+              // Other games stay silent while you are still playing yours.
+              (!next.me || b.seat === next.me || next.boards[next.me - 1].end)
+            )
+              tick();
           }
         state = next;
         history.replaceState(null, "", "/room/" + state!.code);
@@ -503,12 +509,34 @@ function Room({ r }: { r: View }) {
     (b) => !b.end && b.turn === mine && (!r.me || b.seat === r.me),
   );
   const nav = !opponent && boards.length > 1 && (w < 900 || !!focused);
+  // Opponents see the other games beside their board, or below it on phones.
+  const others = opponent ? boards.filter((b) => b !== own) : [];
+  const beside = w > h;
   const { size, cols, gap } = layout(
     visible.length,
     w - 12,
-    h - 56 - (detail ? 106 : 0) - (nav ? 40 : 0),
+    h -
+      56 -
+      (detail ? 106 : 0) -
+      (nav ? 40 : 0) -
+      (others.length && !beside ? 90 : 0),
     !detail,
   );
+  const mini = beside
+    ? miniatures(
+        others.length,
+        (w - Math.max(280, size)) / 2 - 20,
+        h - 72,
+        3,
+        size * 0.22,
+      )
+    : miniatures(
+        others.length,
+        w - 12,
+        h - 168 - size - Math.max(26, size * 0.13),
+        others.length,
+        size * 0.22,
+      );
   const s = r.tally;
   const copyLink = async () => {
     try {
@@ -674,6 +702,31 @@ function Room({ r }: { r: View }) {
                 )
               )}
             </div>
+          </section>
+        )}
+        {mini.size > 0 && (
+          <section
+            aria-label="Other games"
+            className={"others " + (beside ? "beside" : "")}
+            style={{
+              gridTemplateColumns:
+                "repeat(" + mini.cols + "," + mini.size + "px)",
+            }}
+          >
+            {others.map((b) => (
+              <Game
+                key={b.id}
+                b={b}
+                solo={r.color}
+                name={r.players[b.seat].name}
+                self={solo.name}
+                me={r.me}
+                playing={!waiting && online}
+                notation={false}
+                send={send}
+                mini
+              />
+            ))}
           </section>
         )}
       </div>

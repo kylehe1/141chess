@@ -110,6 +110,7 @@ for (const n of [1, 4, 5, 9])
           { 4: [3, 1], 5: [3, 2], 9: [3, 3, 3] }[n],
         );
         await shot(a, "lobby-" + n);
+        await shot(b, "lobby-opponent-" + n);
       }
       if (n === 5) {
         for (const p of all.slice(0, -1)) await click(p, "Ready");
@@ -146,7 +147,8 @@ for (const n of [1, 4, 5, 9])
             latest(p).round === round.round && latest(p).start === round.start,
         ),
       ).toBe(true);
-      expect(latest(b).boards.length).toBe(1);
+      expect(latest(b).boards.length).toBe(n);
+      await expect(b.locator(".others article")).toHaveCount(n - 1);
       await move(a, 1, n === 5 ? "f2f3" : "e2e4");
       await expect(board(a, 1)).toHaveAttribute("data-active", "false");
       await expect(a.locator("[data-active=true]")).toHaveCount(n - 1);
@@ -165,6 +167,55 @@ for (const n of [1, 4, 5, 9])
         expect(
           latest(a).boards.every((b) => b.moves.length === 2),
         ).toBeTruthy();
+        for (let i = 2; i <= n; i++)
+          await expect(board(b, i)).toHaveAttribute("data-plies", "2");
+        // Other games are view-only for an opponent.
+        await board(b, 2).locator('[data-square="g8"]').first().click();
+        await expect(b.locator(".others [data-active=true]")).toHaveCount(0);
+        await expect(b.locator(".others header button:enabled")).toHaveCount(0);
+        for (const [width, height] of [
+          [1920, 1080],
+          [1366, 768],
+          [1024, 768],
+          [844, 390],
+          [768, 1024],
+          [390, 844],
+          [390, 664],
+        ]) {
+          await b.setViewportSize({ width, height });
+          await b.waitForTimeout(220);
+          const boxes = await b
+            .locator("article, .history")
+            .evaluateAll((els) =>
+              els.map((e) => e.getBoundingClientRect().toJSON()),
+            );
+          await shot(b, "others-" + n + "-" + width + "x" + height);
+          const [own, history, ...rest] = boxes;
+          expect(rest.length).toBe(n - 1);
+          // Every piece sits inside its square, even on the smallest boards.
+          expect(
+            await b.locator(".others [data-piece] svg").evaluateAll((els) =>
+              els.every((e) => {
+                const x = e.getBoundingClientRect(),
+                  y = e.closest("[data-square]")!.getBoundingClientRect();
+                return (
+                  x.width > y.width * 0.8 &&
+                  x.top >= y.top - 1 &&
+                  x.bottom <= y.bottom + 1
+                );
+              }),
+            ),
+          ).toBe(true);
+          for (const x of rest) {
+            expect(x.width).toBeGreaterThan(35);
+            expect(x.width).toBeLessThan(own.width / 3);
+            expect(x.left >= 0 && x.right <= width).toBe(true);
+            expect(x.top >= 0 && x.bottom <= height).toBe(true);
+            for (const y of [own, history])
+              expect(x.left >= y.right || x.top >= y.bottom).toBe(true);
+          }
+        }
+        await b.setViewportSize({ width: 1366, height: 768 });
         if (n === 9) {
           for (const [width, height] of [
             [1920, 1080],
@@ -204,6 +255,8 @@ for (const n of [1, 4, 5, 9])
         await move(a, 1, "g2g4");
         await move(b, 1, "d8h4");
         await expect(board(a, 1)).toContainText("Checkmate");
+        await expect(board(all[2], 1)).toContainText("Checkmate");
+        await shot(all[2], "others-finished");
         await click(b, "Watch games");
         await expect(b.locator("article")).toHaveCount(5);
         await shot(a, "five");
@@ -510,7 +563,7 @@ test("independent premoves and captures survive switching focused boards", async
     await expect(board(a, 2)).not.toHaveAttribute("data-premove", "e4d5");
     for (const p of [b, c]) {
       for (const sq of ["d7", "d5"])
-        await p.locator('[data-square="' + sq + '"]').click();
+        await p.locator('.grid [data-square="' + sq + '"]').click();
     }
     await expect(board(b, 1)).toHaveAttribute("data-plies", "3");
     await click(a, "All");

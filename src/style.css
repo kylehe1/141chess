@@ -651,3 +651,50 @@ header .notice {
     display: none;
   }
 }
+
+.arena {
+  position: relative;
+}
+.others {
+  display: grid;
+  gap: 6px;
+}
+.others.beside {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+}
+.others header {
+  display: grid;
+  grid-template: 15px 17px / auto auto;
+  justify-content: space-between;
+  gap: 0;
+  height: 32px;
+  overflow: hidden;
+  font-size: clamp(9px, 8.5cqw, 13px);
+}
+.others header button {
+  grid-area: 1 / 1 / 2 / 3;
+  text-align: center;
+  font-size: 11px;
+}
+.others .clock {
+  grid-row: 2;
+  padding-block: 0;
+  align-self: center;
+}
+.others .shade:not(.finished, .waiting) {
+  display: none;
+}
+.others .result small {
+  font-size: 9cqw;
+}
+@container (width < 76px) {
+  .others .clock {
+    display: none;
+  }
+}
+/* An inline SVG sits on a text line taller than these tiny squares. */
+.others [data-piece] svg {
+  display: block;
+}

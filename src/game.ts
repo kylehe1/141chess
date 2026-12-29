@@ -160,10 +160,7 @@ export function view(r: Room, me: number): View {
       draws: boards.filter((b) => b.end?.winner === "draw").length,
       active: boards.filter((b) => !b.end).length,
     },
-    boards:
-      me && r.phase === "playing" && !boards[me - 1].end
-        ? [boards[me - 1]]
-        : boards,
+    boards,
   };
 }
 export function replay(b: Board, n = b.moves.length) {
