@@ -936,3 +936,40 @@ test("the host gives opponents their own times", async ({ browser }) => {
     for (const p of [a, b, c]) await p.context().close();
   }
 });
+
+test("a third repetition ends only that game, on every screen", async ({
+  browser,
+}) => {
+  const a = await open(browser, base, 0);
+  await click(a, "Create Room");
+  await button(a, "Ready").waitFor();
+  const b = await open(browser, a.url(), 1);
+  await click(b, "Join Room");
+  await expect(a.locator(".player")).toHaveCount(2);
+  const c = await open(browser, a.url(), 2);
+  try {
+    await click(c, "Join Room");
+    for (const p of [a, b, c])
+      await expect(p.locator(".player")).toHaveCount(3);
+    await Promise.all([a, b, c].map((p) => click(p, "Ready")));
+    for (const m of ["g1f3", "g8f6", "f3g1", "f6g8", "g1f3", "g8f6", "f3g1"])
+      await move(m.startsWith("g1") || m.startsWith("f3") ? a : b, 1, m);
+    await expect(a.locator(".finished")).toHaveCount(0);
+    await move(b, 1, "f6g8");
+    for (const p of [a, b, c])
+      await expect(board(p, 1).locator(".finished")).toContainText(
+        "Threefold repetition",
+      );
+    await expect(board(a, 2)).toHaveAttribute("data-active", "true");
+    expect(latest(a).tally).toEqual({
+      wins: 0,
+      draws: 1,
+      losses: 0,
+      active: 1,
+    });
+    await shot(a, "repetition");
+    await shot(c, "repetition-other");
+  } finally {
+    for (const p of [a, b, c]) await p.context().close();
+  }
+});

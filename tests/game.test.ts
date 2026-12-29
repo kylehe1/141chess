@@ -53,12 +53,12 @@ function position(fen?: string) {
     b.initial = b.fen = fen;
     b.turn = new Chess(fen).turn();
   }
-  function play(uci: string, claim = false) {
+  function play(uci: string) {
     act(
       r,
       b.turn === "w" ? 0 : 1,
       {
-        type: claim ? "claim" : "move",
+        type: "move",
         board: b.id,
         round: r.round,
         version: b.moves.length,
@@ -86,28 +86,45 @@ test("legal castling, en passant, underpromotion and stalemate", () => {
   s.play("g5g6");
   assert.equal(s.b.end?.reason, "Stalemate");
 });
-test("claim before intended third occurrence and automatic fifth occurrence", () => {
+test("third occurrence of a position is an automatic draw", () => {
+  const { b, play } = position();
+  // The starting position is the first occurrence.
   const cycle = ["g1f3", "g8f6", "f3g1", "f6g8"];
-  const p = position(),
-    q = position();
-  for (let i = 0; i < 16; i++) {
-    if (i < 8) p.play(cycle[i % 4], i === 7);
-    assert.ok(!q.b.end);
-    q.play(cycle[i % 4]);
+  for (let i = 0; i < 8; i++) {
+    assert.ok(!b.end);
+    play(cycle[i % 4]);
   }
-  assert.equal(p.b.moves.length, 7);
-  assert.equal(p.b.end?.reason, "Claimed draw");
-  assert.equal(q.b.end?.reason, "Fivefold repetition");
+  assert.deepEqual(
+    [b.end?.reason, b.end?.winner],
+    ["Threefold repetition", "draw"],
+  );
+  // Losing the right to castle makes it a different position.
+  const p = position();
+  "e2e4 e7e5 e1e2 e8e7 e2e1 e7e8 e1e2 e8e7 e2e1"
+    .split(" ")
+    .forEach((m) => p.play(m));
+  // Same squares for the third time, but the first time castling was possible.
+  p.play("e7e8");
+  p.play("e1e2");
+  assert.equal(p.b.end, undefined);
+  p.play("e8e7");
+  assert.equal(view(p.r, 1).boards[0].end?.reason, "Threefold repetition");
 });
-test("50 and 75 moves with checkmate precedence", () => {
-  for (const n of [99, 149]) {
-    const { b, play } = position("7k/5K2/8/6Q1/8/8/8/8 w - - " + n + " 80");
-    play("g5g4", n === 99);
-    assert.equal(b.end?.reason, n === 99 ? "Claimed draw" : "75 moves");
-  }
-  const { b, play } = position("7k/5K2/8/6Q1/8/8/8/8 w - - 149 80");
-  play("g5g7");
-  assert.equal(b.end?.reason, "Checkmate");
+test("50 moves is an automatic draw unless it is checkmate", () => {
+  const queen = (n: number) =>
+    position("7k/5K2/8/6Q1/8/8/8/8 w - - " + n + " 80");
+  const early = queen(98);
+  early.play("g5g4");
+  assert.ok(!early.b.end);
+  const draw = queen(99);
+  draw.play("g5g4");
+  assert.deepEqual(
+    [draw.b.end?.reason, draw.b.end?.winner],
+    ["50 moves", "draw"],
+  );
+  const mate = queen(99);
+  mate.play("g5g7");
+  assert.equal(mate.b.end?.reason, "Checkmate");
 });
 test("flag against bare king, bishop and knight material", () => {
   const { b, r } = position("7k/8/8/8/8/8/8/R6K w - - 0 1");

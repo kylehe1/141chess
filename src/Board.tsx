@@ -143,27 +143,6 @@ export function miniatures(
   return { size, cols };
 }
 
-// Offer a separate claim only when the current position or a specific legal
-// continuation qualifies. The server replays the game before honoring it.
-function drawRights(b: Board) {
-  if (b.moves.length < 7) return [];
-  const game = replay(b);
-  if (game.isThreefoldRepetition() || game.isDrawByFiftyMoves()) return ["now"];
-  const key = (fen: string) => fen.split(" ").slice(0, 4).join(" ");
-  const counts = new Map<string, number>();
-  for (const m of game.history({ verbose: true })) {
-    const k = key(m.before);
-    counts.set(k, (counts.get(k) ?? 0) + 1);
-  }
-  return game
-    .moves({ verbose: true })
-    .filter(
-      (m) =>
-        Number(m.after.split(" ")[4]) >= 100 ||
-        (counts.get(key(m.after)) ?? 0) >= 2,
-    )
-    .map((m) => m.san);
-}
 type Props = {
   b: Board;
   solo: Color;
@@ -200,7 +179,6 @@ export const Game = memo(
     const enabled = mine && c === b.turn;
     const [from, select] = useState(""),
       [menu, setMenu] = useState(""),
-      [claim, setClaim] = useState(false),
       [marks, mark] = useState<string[]>([]),
       [queued, queue] = useState<Premove[]>([]);
     const rightStart = useRef("");
@@ -252,7 +230,6 @@ export const Game = memo(
       [queued, version],
     );
     const firing = enabled && premoves[0]?.at === version;
-    const rights = useMemo(() => (enabled ? drawRights(b) : []), [b, enabled]);
     const promoKey =
       "promotion:" + self + ":" + name + ":" + b.since + ":" + b.id;
     const [promo, promote] = useState<string[]>(() =>
@@ -284,7 +261,7 @@ export const Game = memo(
     // the piece covers, such as your own piece you expect to be taken.
     const targets = useMemo(() => {
       const list = moves
-        .filter((m) => m.from === from && (!claim || rights.includes(m.san)))
+        .filter((m) => m.from === from)
         .map((m) => ({ to: m.to as Square, capture: !!m.captured }));
       if (from && mine && !enabled)
         for (const to of SQUARES) {
@@ -297,11 +274,10 @@ export const Game = memo(
             list.push({ to, capture: !!piece });
         }
       return list;
-    }, [moves, from, claim, rights, mine, enabled, shown, c]);
+    }, [moves, from, mine, enabled, shown, c]);
     useEffect(() => {
       mark([]);
       select("");
-      setClaim(false);
     }, [version]);
     useEffect(() => {
       if (!mine) queue((old) => (old.length ? [] : old));
@@ -329,7 +305,6 @@ export const Game = memo(
     const action = (type: Cmd["type"], params: Partial<Cmd> = {}) => {
       send(type, { board: b.id, version: b.moves.length, ...params });
       setMenu("");
-      setClaim(false);
       select("");
       promote([]);
     };
@@ -367,9 +342,9 @@ export const Game = memo(
         return false;
       }
       const m = moves.find((x) => x.from === source && x.to === to);
-      if (!m || (claim && !rights.includes(m.san))) return false;
+      if (!m) return false;
       if (m.promotion && !promotion) promote([source, to]);
-      else action(claim ? "claim" : "move", { from: source, to, promotion });
+      else action("move", { from: source, to, promotion });
       return true;
     };
     const click = (square: string) => {
@@ -396,7 +371,6 @@ export const Game = memo(
       select("");
       queue([]);
       mark([]);
-      setClaim(false);
     };
     const styles: Record<string, CSSProperties> = {};
     const played = past?.history({ verbose: true }).at(-1);
@@ -473,28 +447,7 @@ export const Game = memo(
             {name}
             {mine ? " ⋮" : ""}
           </button>
-          {mine &&
-            (claim ? (
-              <button
-                className="notice"
-                title={rights.join(", ")}
-                onClick={() => setClaim(false)}
-              >
-                Cancel claim
-              </button>
-            ) : b.offer === c ? (
-              <small className="notice">Offered</small>
-            ) : rights.length ? (
-              <button
-                className="notice"
-                onClick={() =>
-                  rights[0] === "now" ? action("claim") : setClaim(true)
-                }
-                title={rights.join(", ")}
-              >
-                {rights[0] === "now" ? "Claim draw" : "Claim with move"}
-              </button>
-            ) : null)}
+          {mine && b.offer === c && <small className="notice">Offered</small>}
           <Clock b={b} c={solo} solo hold={firing && c === solo} />
         </header>
         <div className="surface">

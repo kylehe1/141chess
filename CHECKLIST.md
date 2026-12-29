@@ -4,7 +4,7 @@
 - [x] 1–4 Landing, remembered name, settings, invites, 2-client synchronized slice, early preview
 - [x] 4,18 Capacity, presence, seat swaps, removal, revisioned ready race, atomic start, host transfer
 - [x] 5–6,12,14,17 Responsive stable grid, clock identities, turn dimming, controls, opponent history, captures, spectating, sound, focus, accessibility
-- [x] 7–9,18 Legal chess, promotions, claims, automatic endings, independent deadlines, increments, draws, timeout, overlays
+- [x] 7–9,18 Legal chess, promotions, automatic endings, independent deadlines, increments, draws, timeout, overlays
 - [x] 10 Score, timing, results, review, PGN, leave and rematch
 - [x] 11,13,18 Durable CAS and events, isolation, session security, limits, renewal, snapshots, cleanup
 - [x] 15,17,20 Unit and integration races, multi-context 1/5/8, disconnect and recovery, screenshot fixture and breakpoints

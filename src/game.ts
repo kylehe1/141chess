@@ -40,7 +40,6 @@ export const command = z.object({
     "offer",
     "accept",
     "decline",
-    "claim",
     "reset",
     "sync",
   ]),
@@ -289,11 +288,6 @@ export function settle(r: Room, t: number) {
 function requireThat(ok: unknown, msg = "Action unavailable"): asserts ok {
   if (!ok) throw Error(msg);
 }
-export function repetitions(g: Chess) {
-  const key = (fen: string) => fen.split(" ").slice(0, 4).join(" ");
-  const h = g.history({ verbose: true });
-  return 1 + h.filter((m) => key(m.before) === key(g.fen())).length;
-}
 export function act(r: Room, i: number, a: Cmd, t: number) {
   // Two players can press Ready on the finished boards at the same time.
   // Honor the second intent only in the unchanged, immediately following lobby.
@@ -410,34 +404,22 @@ export function act(r: Room, i: number, a: Cmd, t: number) {
     return;
   }
   requireThat(c === b.turn, "Wait for your turn");
-  requireThat(a.type === "move" || a.type === "claim");
+  requireThat(a.type === "move" && a.from && a.to);
   const g = replay(b);
   let san = "";
-  if (a.type === "move" || a.from || a.to) {
-    requireThat(a.from && a.to);
-    try {
-      const m = g.move({ from: a.from, to: a.to, promotion: a.promotion });
-      requireThat(m.promotion === a.promotion);
-      san = m.san;
-    } catch {
-      throw Error("Illegal move");
-    }
-  }
-  if (a.type === "claim") {
-    requireThat(
-      g.isThreefoldRepetition() || g.isDrawByFiftyMoves(),
-      "No claim available",
-    );
-    b[c] -= t - b.since;
-    finish("Claimed draw", "draw");
-    return;
+  try {
+    const m = g.move({ from: a.from, to: a.to, promotion: a.promotion });
+    requireThat(m.promotion === a.promotion);
+    san = m.san;
+  } catch {
+    throw Error("Illegal move");
   }
   // shortcut: the client reports premoves, so forgive at most one second of
   // travel time. Store premoves on the server if players cannot be trusted.
   const spent = Math.max(0, t - b.since - (a.premove ? 1000 : 0));
   b[c] += r.settings.inc * 1000 - spent;
   b.since = t;
-  b.last = [a.from!, a.to!];
+  b.last = [a.from, a.to];
   b.turn = g.turn();
   b.fen = g.fen();
   b.moves.push(san);
@@ -445,8 +427,6 @@ export function act(r: Room, i: number, a: Cmd, t: number) {
   if (g.isCheckmate()) finish("Checkmate", c);
   else if (g.isStalemate()) finish("Stalemate", "draw");
   else if (g.isInsufficientMaterial()) finish("Insufficient material", "draw");
-  else if (g.moveNumber() && Number(g.fen().split(" ")[4]) >= 150)
-    finish("75 moves", "draw");
-  else if (g.isThreefoldRepetition() && repetitions(g) >= 5)
-    finish("Fivefold repetition", "draw");
+  else if (g.isThreefoldRepetition()) finish("Threefold repetition", "draw");
+  else if (g.isDrawByFiftyMoves()) finish("50 moves", "draw");
 }
