@@ -1,23 +1,13 @@
 # 141chess
 
-**One player. Up to nine friends. All at the same time.**
+141chess lets one person play chess against up to nine friends at the same time, with a separate board and clock for each game. It's like when a grandmaster walks around a room playing everyone at once, except you can do it from your couch.
 
-You know those videos where a grandmaster strolls around a room beating everyone at once? This is that, except it's you, and the strolling is optional.
+**[Play at 141chess.vercel.app](https://141chess.vercel.app)**
 
-### [Play at 141chess.vercel.app](https://141chess.vercel.app)
-
-## How it works
+## How to play
 
 1. Create a room and send your friends the link.
-2. Pick who plays solo. This is either the best player or the most overconfident one.
-3. Everyone hits Ready, and the solo player takes on every board at once.
+2. Choose who plays solo. It's usually the strongest player, or whoever thinks they are.
+3. The match starts once everyone in the room clicks Ready.
 
-Every board has its own clocks, so while you're thinking hard about one game, you're also losing time in the others.
-
-## Good to know
-
-- Nothing to install and no account to make. It runs in your browser.
-- You can premove, draw arrows, offer draws and resign with dignity.
-- Closing the tab forfeits your game. We considered calling it a "tactical retreat", but it's a loss.
-
-Good luck. If you're the solo player, you'll need about nine times as much of it.
+It runs in your browser, so you don't need to install anything or make an account. Try not to close the tab in the middle of a game, because that counts as a loss.
