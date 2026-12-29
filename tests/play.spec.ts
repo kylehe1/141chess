@@ -35,6 +35,10 @@ async function move(p: Page, n: number, uci: string, touch = false) {
     else await square.click();
   }
   await expect(el).toHaveAttribute("data-plies", String(plies + 1));
+  // The mover sees it at once. Wait for the server to agree as well.
+  await expect
+    .poll(() => latest(p).boards.find((b) => b.id === String(n))!.moves.length)
+    .toBeGreaterThan(plies);
 }
 async function open(browser: Browser, url: string, i: number, mobile = false) {
   const p = await browser.newPage({
@@ -819,6 +823,7 @@ test("arrow keys browse earlier moves until a live move arrives", async ({
     await move(a, 1, "e2e4");
     await move(b, 1, "e7e5");
     await move(a, 1, "g1f3");
+    await expect(board(b, 1)).toHaveAttribute("data-plies", "3");
     // An opponent browses straight after clicking their own board.
     await b.keyboard.press("ArrowRight");
     await past(b, 1, null);
@@ -921,7 +926,12 @@ test("the host gives opponents their own times", async ({ browser }) => {
     ).toBe(true);
     await a.setViewportSize({ width: 1366, height: 768 });
     // Saving the room settings keeps the individual times.
+    const { lobby } = latest(a);
     await click(a, "Save settings");
+    // A Ready for the previous settings is refused, so let everyone see these.
+    await expect
+      .poll(() => [a, b, c].every((p) => latest(p).lobby > lobby))
+      .toBe(true);
     await click(b, "Settings");
     await expect(b.locator(".member").nth(1)).toContainText("3 min");
     await expect(b.locator(".settings select")).toHaveCount(0);
